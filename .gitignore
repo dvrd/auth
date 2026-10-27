@@ -1,0 +1,10 @@
+*.bin
+*.o
+*.obj
+*.exe
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.secrets/
+.DS_Store
