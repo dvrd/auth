@@ -1,4 +1,5 @@
-package auth
+package auth_sqlite
+import core "../core"
 
 import db "shared:kakunou"
 
@@ -17,17 +18,51 @@ issue_email_token :: proc(
 	token: string,
 	outcome: Outcome,
 ) {
+	return issue_email_token_with_clock(
+		database,
+		account_id,
+		email,
+		purpose,
+		now,
+		legacy_proof(proof),
+		{},
+	)
+}
+
+@(private)
+issue_email_token_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	account_id: i64,
+	email, purpose: string,
+	initial_now: i64,
+	proof := core.Account_Proof{},
+	clock: core.Clock,
+) -> (
+	token: string,
+	outcome: Outcome,
+) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 	committed := false
 	defer if !committed do rollback(database)
 	if purpose == "email_change" {
-		if proof.account_id != account_id {outcome = {
+		if proof.account_id != account_id {
+			outcome = {
 				kind = .Not_Found,
 			}
 			return
 		}
-		outcome = check_proof(database, proof, now)
+		outcome = check_service_proof(database, proof, now)
 		if outcome.kind != .Ok do return
 	}
 	email_text, purpose_text, bind := two_text(email, purpose)
@@ -51,7 +86,8 @@ issue_email_token :: proc(
 		return // A one-minute resend cooldown prevents mailbox flooding.
 	}
 	raw, generated := random_token()
-	if !generated {outcome = {
+	if !generated {
+		outcome = {
 			kind = .Failed,
 			err  = db.make_error(.Allocation_Failed, "Could not generate email token"),
 		}
@@ -105,9 +141,31 @@ redeem_email_token :: proc(
 	session: Session_Record,
 	token: string,
 	outcome: Outcome,
+) {return redeem_email_token_with_clock(database, raw, purpose, password_hash, now, {})}
+
+@(private)
+redeem_email_token_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	raw, purpose, password_hash: string,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	session: Session_Record,
+	token: string,
+	outcome: Outcome,
 ) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 	committed := false
 	defer if !committed do rollback(database)
 	hash, purpose_text, bind := two_text(token_hash(raw), purpose)
@@ -125,7 +183,8 @@ redeem_email_token :: proc(
 		decode_email_token,
 	)
 	if outcome.kind != .Ok do return
-	if !found || row.expires_at <= now {outcome = {
+	if !found || row.expires_at <= now {
+		outcome = {
 			kind = .Not_Found,
 		}
 		return
@@ -135,7 +194,8 @@ redeem_email_token :: proc(
 		outcome = read
 		return
 	}
-	if !account_found || (purpose != "email_change" && account.email != row.email) {outcome = {
+	if !account_found || (purpose != "email_change" && account.email != row.email) {
+		outcome = {
 			kind = .Not_Found,
 		}
 		return
@@ -166,7 +226,8 @@ redeem_email_token :: proc(
 		)
 		if outcome.kind != .Ok do return
 		if purpose == "reset" {
-			if password_hash == "" {outcome = {
+			if password_hash == "" {
+				outcome = {
 					kind = .Not_Found,
 				}
 				return

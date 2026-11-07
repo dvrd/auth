@@ -1,4 +1,5 @@
-package auth
+package auth_sqlite
+import core "../core"
 
 import db "shared:kakunou"
 
@@ -68,9 +69,46 @@ complete_provider_login :: proc(
 	result: Login_Result,
 	outcome: Outcome,
 ) {
+	return complete_provider_login_with_clock(
+		database,
+		state_hash,
+		provider,
+		subject,
+		email,
+		verified,
+		client_id,
+		cookie_hash,
+		now,
+		{},
+	)
+}
+
+@(private)
+complete_provider_login_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	state_hash, provider, subject, email: string,
+	verified: bool,
+	client_id: string,
+	cookie_hash: string,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	result: Login_Result,
+	outcome: Outcome,
+) {
 
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 
 	hash, bind := one_text(state_hash)
 	if bind.kind != .Ok {
@@ -241,8 +279,40 @@ redeem_authorization :: proc(
 	token: string,
 	outcome: Outcome,
 ) {
+	return redeem_authorization_with_clock(
+		database,
+		code_hash,
+		client_id,
+		redirect_uri,
+		challenge,
+		now,
+		{},
+	)
+}
+
+@(private)
+redeem_authorization_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	code_hash, client_id, redirect_uri, challenge: string,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	session: Session_Record,
+	token: string,
+	outcome: Outcome,
+) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 
 	hash, bind := one_text(code_hash)
 	if bind.kind != .Ok {
@@ -309,8 +379,45 @@ attach_identity :: proc(
 	result: Attach_Result,
 	outcome: Outcome,
 ) {
+	return attach_identity_with_clock(
+		database,
+		account_id,
+		provider,
+		subject,
+		state_hash,
+		cookie_hash,
+		now,
+		open_session,
+		legacy_proof(proof),
+		{},
+	)
+}
+
+@(private)
+attach_identity_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	account_id: i64,
+	provider, subject, state_hash, cookie_hash: string,
+	initial_now: i64,
+	open_session: bool,
+	proof: core.Account_Proof,
+	clock: core.Clock,
+) -> (
+	result: Attach_Result,
+	outcome: Outcome,
+) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 
 	state, cookie, bind := two_text(state_hash, cookie_hash)
 	if bind.kind != .Ok {
@@ -371,7 +478,7 @@ attach_identity :: proc(
 			return
 		}
 	} else {
-		outcome = check_proof(database, proof, now)
+		outcome = check_service_proof(database, proof, now)
 		if outcome.kind != .Ok || proof.account_id != account_id {
 			rollback(database)
 			if outcome.kind == .Ok do outcome = {

@@ -1,14 +1,7 @@
-package auth
+package auth_sqlite
 
-import db "shared:kakunou"
 import strings "core:strings"
-
-Store_Kind :: enum {
-	Ok,
-	Not_Found,
-	Conflict,
-	Failed,
-}
+import db "shared:kakunou"
 
 Outcome :: struct {
 	kind: Store_Kind,

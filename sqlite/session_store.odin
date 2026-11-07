@@ -1,4 +1,5 @@
-package auth
+package auth_sqlite
+import core "../core"
 
 import db "shared:kakunou"
 
@@ -10,9 +11,31 @@ create_session :: proc(
 	session: Session_Record,
 	token: string,
 	outcome: Outcome,
+) {return create_session_with_clock(database, account_id, now, password_snapshot, {})}
+
+@(private)
+create_session_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	account_id, initial_now: i64,
+	password_snapshot := "",
+	clock: core.Clock,
+) -> (
+	session: Session_Record,
+	token: string,
+	outcome: Outcome,
 ) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 	if password_snapshot != "" {
 		account, found, read := find_account_by_id(database, account_id)
 		if read.kind != .Ok || !found || !bytes_equal(account.password_hash, password_snapshot) {
@@ -41,9 +64,31 @@ find_session :: proc(
 	session: Session_Record,
 	found: bool,
 	outcome: Outcome,
+) {return find_session_with_clock(database, token_hash, now, {})}
+
+@(private)
+find_session_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	token_hash: string,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	session: Session_Record,
+	found: bool,
+	outcome: Outcome,
 ) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 	found, outcome = fetch_session(database, token_hash, &session)
 	if outcome.kind != .Ok {
 		rollback(database)
@@ -79,8 +124,28 @@ find_session :: proc(
 }
 
 delete_session :: proc(database: ^db.SQLite_DB, id, now: i64, token_hash: string) -> Outcome {
+	return delete_session_with_clock(database, id, now, token_hash, {})
+}
+
+@(private)
+delete_session_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	id, initial_now: i64,
+	token_hash: string,
+	clock: core.Clock,
+) -> Outcome {
 	outcome := begin(database)
 	if outcome.kind != .Ok do return outcome
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return outcome
+		}
+	}
 	session: Session_Record
 	found: bool
 	found, outcome = fetch_session(database, token_hash, &session)

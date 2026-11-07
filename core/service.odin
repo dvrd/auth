@@ -1,0 +1,399 @@
+package auth_core
+import "core:fmt"
+import "core:mem"
+import "core:time"
+
+HTTP_Request :: struct {
+	method, url, content_type, accept, authorization: string,
+	body:                                             []byte,
+}
+HTTP_Client :: struct {
+	data:     rawptr,
+	exchange: proc(_: rawptr, _: HTTP_Request, _: mem.Allocator) -> (int, []byte, bool),
+}
+Mail :: struct {
+	data: rawptr,
+	send: Mail_Client,
+}
+// Host-owned dependencies remain stable until all synchronous calls return.
+// Core never reads context.user_ptr, environment or connection fields. Config
+// contains limiter/cache mutexes: never copy it after use; keep Service stable
+// for one-request admission markers. Mail/HTTP borrow inputs during calls only,
+// outside store transactions. Callback thread-safety belongs to the host.
+Service :: struct {
+	config: ^Config,
+	store:  Store,
+	mail:   Mail,
+	http:   HTTP_Client,
+	clock:  Clock,
+}
+Failure_Kind :: enum {
+	None,
+	Invalid_Input,
+	Unauthorized,
+	Not_Found,
+	Conflict,
+	Rate_Limited,
+	Store_Failed,
+	Missing_Dependency,
+	Mail_Unavailable,
+	Provider_Failed,
+}
+Failure :: struct {
+	kind:  Failure_Kind,
+	code:  string,
+	store: Store_Outcome,
+}
+Session_Result :: struct {
+	session: Session_Record,
+	token:   string,
+}
+Account_Result :: struct {
+	account:   Account_Row,
+	providers: [Provider]bool,
+}
+MAX_PEER_IDENTITY_BYTES :: 255
+service_valid :: proc(s: ^Service) -> bool {
+	if s == nil ||
+	   s.config == nil ||
+	   config_error(s.config) != "" ||
+	   s.clock.now_unix == nil ||
+	   !store_valid(s.store) {
+		return false
+	}
+	for p in Provider {
+		if s.config.providers[p].client_id != "" && s.http.exchange == nil {
+			return false
+		}
+	}
+	return true
+}
+call_valid :: proc(c: Call) -> bool {
+	return(
+		c.allocator.procedure != nil &&
+		c.peer_identity != "" &&
+		len(c.peer_identity) <= MAX_PEER_IDENTITY_BYTES &&
+		c.now_unix > 0 &&
+		c.now_tick != time.Tick{} \
+	)
+}
+current_time :: proc(s: ^Service) -> i64 {return s.clock.now_unix(s.clock.data)}
+store_context :: proc(s: ^Service, c: Call) -> Store_Context {
+	return {allocator = c.allocator, clock = s.clock}
+}
+// One-request accounting marker, bound to Service, peer/time and strength. Never
+// decode it from HTTP input, retain it or reuse it for another request.
+admit_request :: proc(s: ^Service, c: Call, mutation: bool) -> (Call, Failure) {
+	if !service_valid(s) || !call_valid(c) {
+		return c, {kind = .Missing_Dependency, code = "server_error"}
+	}
+	if current_time(s) <= 0 {
+		return c, {kind = .Missing_Dependency, code = "server_error"}
+	}
+	same :=
+		c._admitted &&
+		c._admitted_service == s &&
+		c._admitted_peer == c.peer_identity &&
+		c._admitted_unix == c.now_unix &&
+		c._admitted_tick == c.now_tick
+	if same && (!mutation || c._admitted_mutation) {
+		return c, {}
+	}
+	if mutation {
+		if !rate_allow(&s.config.limiter, "global", 200, c.now_tick) ||
+		   !rate_allow(
+				   &s.config.limiter,
+				   fmt.aprintf("ip:%s", c.peer_identity, allocator = c.allocator),
+				   30,
+				   c.now_tick,
+			   ) {
+			return c, {kind = .Rate_Limited, code = "rate_limited"}
+		}
+	}
+	result := c; result._admitted = true; result._admitted_mutation = mutation
+	result._admitted_service = s; result._admitted_peer = c.peer_identity
+	result._admitted_unix = c.now_unix; result._admitted_tick = c.now_tick
+	return result, {}
+}
+admit :: proc(s: ^Service, c: Call, m: bool) -> Failure {_, e := admit_request(s, c, m); return e}
+account_limit :: proc(s: ^Service, c: Call, email: string) -> bool {
+	return rate_allow(
+		&s.config.limiter,
+		fmt.aprintf("account:%s", email, allocator = c.allocator),
+		10,
+		c.now_tick,
+	)
+}
+store_failure :: proc(o: Store_Outcome) -> Failure {
+	return {kind = .Store_Failed, code = "server_error", store = o}
+}
+find_authenticated :: proc(s: ^Service, c: Call, token: string) -> (Session_Record, Failure) {
+	if token == "" {
+		return {}, {kind = .Unauthorized, code = "unauthorized"}
+	}
+	hash := token_hash(token, c.allocator); if hash == "" {
+		return {}, {kind = .Store_Failed, code = "server_error"}
+	}
+	row, found, o := s.store.ops.find_session(
+		s.store.data,
+		store_context(s, c),
+		{token_hash = hash, now = current_time(s)},
+	)
+	if o.kind != .Ok {
+		return {}, store_failure(o)
+	}; if !found {
+		return {}, {kind = .Unauthorized, code = "unauthorized"}
+	}; return row, {}
+}
+proof_for :: proc(
+	s: ^Service,
+	c: Call,
+	token, password: string,
+	reauthenticate: bool,
+) -> (
+	Account_Proof,
+	Failure,
+) {
+	session, e := find_authenticated(s, c, token); if e.kind != .None {
+		return {}, e
+	}
+	a, found, o := s.store.ops.find_account_by_id(
+		s.store.data,
+		store_context(s, c),
+		session.account_id,
+	)
+	if o.kind != .Ok {
+		return {}, store_failure(o)
+	}; if !found {
+		return {}, {kind = .Unauthorized, code = "unauthorized"}
+	}
+	until: i64
+	if reauthenticate {
+		if a.password_hash != "" {
+			if !check_password(password, a.password_hash, c.allocator) {
+				return {}, {kind = .Unauthorized, code = "invalid_credentials"}
+			}
+		} else {
+			until = session.created_at + 300; if until < current_time(s) {
+				return {}, {kind = .Unauthorized, code = "reauthentication_required"}
+			}
+		}
+	}
+	return {
+		session_id = session.id,
+		account_id = a.id,
+		token_hash = token_hash(token, c.allocator),
+		password_hash = a.password_hash,
+		reauth_until = until,
+	}, {}
+}
+create_account :: proc(s: ^Service, c: Call, input: Account_Input) -> (Account_View, Failure) {
+	if e := admit(s, c, true); e.kind != .None {
+		return {}, e
+	}
+	email, valid := normalize_email(input.email, c.allocator)
+	if !valid || !password_ok(input.password) {
+		return {}, {kind = .Invalid_Input, code = "invalid_request"}
+	}
+	if !account_limit(s, c, email) {
+		return {}, {kind = .Rate_Limited, code = "rate_limited"}
+	}
+	_, exists, o := s.store.ops.find_account_by_email(s.store.data, store_context(s, c), email)
+	if o.kind != .Ok {
+		return {}, store_failure(o)
+	}; if exists {
+		return {}, {kind = .Conflict, code = "email_exists"}
+	}
+	hash, ok := hash_password(input.password, c.allocator); if !ok {
+		return {}, {kind = .Store_Failed, code = "server_error"}
+	}
+	id, user, created := s.store.ops.create_password_account(
+		s.store.data,
+		store_context(s, c),
+		{email = email, password_hash = hash, now = current_time(s)},
+	)
+	if created.kind == .Conflict {
+		return {}, {kind = .Conflict, code = "email_exists"}
+	}; if created.kind != .Ok {
+		return {}, store_failure(created)
+	}
+	sent := false
+	if s.mail.send != nil {
+		token, issued := s.store.ops.issue_email_token(
+			s.store.data,
+			store_context(s, c),
+			{account_id = id, email = email, purpose = .Verify, now = current_time(s)},
+		); if issued.kind == .Ok && token != "" {
+			sent = send_account_link(s, c, email, .Verify, token)
+		}
+	}
+	return {id = id, user_id = user, email = email, verification_sent = sent}, {}
+}
+create_session :: proc(s: ^Service, c: Call, input: Session_Input) -> (Session_Result, Failure) {
+	if e := admit(s, c, true); e.kind != .None {
+		return {}, e
+	}
+	email, valid := normalize_email(input.email, c.allocator); a: Account_Row; found: bool
+	if valid {
+		o: Store_Outcome
+		a, found, o = s.store.ops.find_account_by_email(s.store.data, store_context(s, c), email)
+		if o.kind != .Ok {
+			return {}, store_failure(o)
+		}
+	}
+	if !account_limit(s, c, email) {
+		return {}, {kind = .Rate_Limited, code = "rate_limited"}
+	}
+	stored := a.password_hash if found && valid else ""
+	if !check_password(input.password, stored, c.allocator) {
+		return {}, {kind = .Unauthorized, code = "invalid_credentials"}
+	}
+	row, token, o := s.store.ops.create_session(
+		s.store.data,
+		store_context(s, c),
+		{account_id = a.id, now = current_time(s), password_snapshot = stored},
+	)
+	if o.kind == .Not_Found {
+		return {}, {kind = .Unauthorized, code = "invalid_credentials"}
+	}; if o.kind != .Ok {
+		return {}, store_failure(o)
+	}; return {session = row, token = token}, {}
+}
+restore_session :: proc(s: ^Service, c: Call, token: string) -> (Session_Record, Failure) {
+	if e := admit(s, c, false); e.kind != .None {
+		return {}, e
+	}; return find_authenticated(s, c, token)
+}
+end_session :: proc(s: ^Service, c: Call, token: string) -> Failure {
+	if e := admit(s, c, true); e.kind != .None {
+		return e
+	}; row, e := find_authenticated(s, c, token); if e.kind == .Unauthorized {
+		return {}
+	}; if e.kind != .None {
+		return e
+	}
+	o := s.store.ops.delete_session(
+		s.store.data,
+		store_context(s, c),
+		{id = row.id, now = current_time(s), token_hash = token_hash(token, c.allocator)},
+	)
+	if o.kind != .Ok && o.kind != .Not_Found {
+		return store_failure(o)
+	}; return {}
+}
+end_session_id :: proc(s: ^Service, c: Call, token: string, id: i64) -> Failure {
+	if e := admit(s, c, true); e.kind != .None {
+		return e
+	}; if id <= 0 || token == "" {
+		return {kind = .Not_Found, code = "not_found"}
+	}
+	o := s.store.ops.delete_session(
+		s.store.data,
+		store_context(s, c),
+		{id = id, now = current_time(s), token_hash = token_hash(token, c.allocator)},
+	)
+	if o.kind == .Not_Found {
+		return {kind = .Not_Found, code = "not_found"}
+	}; if o.kind != .Ok {
+		return store_failure(o)
+	}; return {}
+}
+list_sessions :: proc(s: ^Service, c: Call, token: string) -> ([]Active_Session, Failure) {
+	if e := admit(s, c, false); e.kind != .None {
+		return nil, e
+	}; row, e := find_authenticated(s, c, token); if e.kind != .None {
+		return nil, e
+	}
+	rows, o := s.store.ops.list_sessions(
+		s.store.data,
+		store_context(s, c),
+		{account_id = row.account_id, current_id = row.id, now = current_time(s)},
+	); if o.kind != .Ok {
+		return nil, store_failure(o)
+	}; return rows, {}
+}
+revoke_session :: proc(s: ^Service, c: Call, token: string, id: i64) -> (bool, Failure) {
+	if e := admit(s, c, true); e.kind != .None {
+		return false, e
+	}; if id <= 0 {
+		return false, {kind = .Not_Found, code = "not_found"}
+	}
+	p, e := proof_for(s, c, token, "", false); if e.kind != .None {
+		return false, e
+	}
+	o := s.store.ops.revoke_owned_session(
+		s.store.data,
+		store_context(s, c),
+		{proof = p, id = id, now = current_time(s)},
+	)
+	if o.kind == .Not_Found {
+		return false, {kind = .Not_Found, code = "not_found"}
+	}; if o.kind != .Ok {
+		return false, store_failure(o)
+	}; return p.session_id == id, {}
+}
+account :: proc(s: ^Service, c: Call, token: string) -> (Account_Result, Failure) {
+	if e := admit(s, c, false); e.kind != .None {
+		return {}, e
+	}; row, e := find_authenticated(s, c, token); if e.kind != .None {
+		return {}, e
+	}
+	a, found, o := s.store.ops.find_account_by_id(
+		s.store.data,
+		store_context(s, c),
+		row.account_id,
+	); if o.kind != .Ok {
+		return {}, store_failure(o)
+	}; if !found {
+		return {}, {kind = .Unauthorized, code = "unauthorized"}
+	}
+	providers, read := s.store.ops.account_providers(s.store.data, store_context(s, c), a.id)
+	if read.kind != .Ok {
+		return {}, store_failure(read)
+	}; return {account = a, providers = providers}, {}
+}
+mutate_account :: proc(
+	s: ^Service,
+	c: Call,
+	token, password: string,
+	action: Account_Action,
+	value: string,
+) -> Failure {
+	if e := admit(s, c, true); e.kind != .None {
+		return e
+	}; if account_action_text(action) == "" {
+		return {kind = .Invalid_Input, code = "invalid_request"}
+	}
+	if action == .Password && !password_ok(value) {
+		return {kind = .Invalid_Input, code = "invalid_password"}
+	}; if action == .Delete && value != "DELETE" {
+		return {kind = .Invalid_Input, code = "confirmation_required"}
+	}
+	if action == .Unlink {
+		if _, known := provider_from_name(value); !known {
+			return {kind = .Not_Found, code = "not_found"}
+		}
+	}
+	p, e := proof_for(s, c, token, password, action != .Logout_All); if e.kind != .None {
+		return e
+	}; stored := value
+	if action == .Password {
+		if p.password_hash == "" {
+			return {kind = .Invalid_Input, code = "use_password_reset"}
+		}; ok: bool; stored, ok = hash_password(value, c.allocator); if !ok {
+			return {kind = .Store_Failed, code = "server_error"}
+		}
+	}
+	o := s.store.ops.mutate_account(
+		s.store.data,
+		store_context(s, c),
+		{proof = p, action = action, value = stored, now = current_time(s)},
+	)
+	if o.kind == .Not_Found {
+		return {kind = .Unauthorized, code = "unauthorized"}
+	}; if o.kind == .Conflict {
+		return {kind = .Conflict, code = "last_login_method"}
+	}; if o.kind != .Ok {
+		return store_failure(o)
+	}; return {}
+}

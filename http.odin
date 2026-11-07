@@ -1,8 +1,7 @@
 package auth
 
-import server "shared:saba"
-import log "core:log"
 import strings "core:strings"
+import server "shared:saba"
 
 Auth_Handler :: proc(
 	conn: ^server.Connection,
@@ -72,12 +71,112 @@ handle :: proc(conn: ^server.Connection, request: ^server.Request) -> server.Res
 handle_request :: proc(conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	config := cast(^Config)context.user_ptr
 	if config == nil || conn == nil || conn.database == nil || request == nil {
-		log.error("Authorization configuration is missing")
 		return {status = .Internal_Server_Error}
 	}
-
-	handler := route_handler(request)
-	if handler == nil do return server.not_found(request)
-	if (request.method != "GET" || strings.has_prefix(request.path, "/api/v1/oauth/")) && !request_allowed(config, conn) do return rate_response(request)
-	return handler(conn, request, config)
+	return legacy_handle(conn, request, config)
 }
+handle_authorize :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_callback :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_token :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_link :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_create_account :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_create_session :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_get_session :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_delete_session :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_list_sessions :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_revoke_session :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_current_session :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_end_session :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_end_all_sessions :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_account :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_password_change :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_email_change :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_account_delete :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_identity_unlink :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_email_request :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_email_redeem :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}
+handle_public_config :: proc(
+	conn: ^server.Connection,
+	request: ^server.Request,
+	config: ^Config,
+) -> server.Response {return legacy_handle(conn, request, config)}

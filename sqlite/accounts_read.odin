@@ -1,4 +1,5 @@
-package auth
+package auth_sqlite
+import core "../core"
 
 import db "shared:kakunou"
 
@@ -9,9 +10,30 @@ create_password_account :: proc(
 ) -> (
 	account_id, user_id: i64,
 	outcome: Outcome,
+) {return create_password_account_with_clock(database, email, password_hash, now, {})}
+
+@(private)
+create_password_account_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	email, password_hash: string,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	account_id, user_id: i64,
+	outcome: Outcome,
 ) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 
 	existing: Account_Row
 	found: bool

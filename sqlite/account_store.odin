@@ -1,16 +1,24 @@
-package auth
+package auth_sqlite
+import core "../core"
 
 import db "shared:kakunou"
-
-Account_Proof :: struct {
-	session_id, account_id:    i64,
-	token_hash, password_hash: string,
-}
 
 // A request that reauthenticated before a concurrent reset/revocation must not
 // regain authority afterward. Re-check its session and password snapshot under
 // the mutation transaction's database lock.
 check_proof :: proc(database: ^db.SQLite_DB, proof: Account_Proof, now: i64) -> Outcome {
+	return check_service_proof(database, legacy_proof(proof), now)
+}
+
+@(private)
+check_service_proof :: proc(
+	database: ^db.SQLite_DB,
+	proof: core.Account_Proof,
+	now: i64,
+) -> Outcome {
+	if proof.reauth_until < 0 || (proof.reauth_until > 0 && now > proof.reauth_until) {
+		return {kind = .Not_Found}
+	}
 	session: Session_Record
 	found, outcome := fetch_session(database, proof.token_hash, &session)
 	if outcome.kind != .Ok do return outcome
@@ -34,12 +42,33 @@ mutate_account :: proc(
 	now: i64,
 ) -> (
 	outcome: Outcome,
+) {return mutate_account_with_clock(database, legacy_proof(proof), action, value, now, {})}
+
+@(private)
+mutate_account_with_clock :: proc(
+	database: ^db.SQLite_DB,
+	proof: core.Account_Proof,
+	action, value: string,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	outcome: Outcome,
 ) {
 	outcome = begin(database)
 	if outcome.kind != .Ok do return
+
+	now := initial_now
+	if clock.now_unix != nil {
+		now = clock.now_unix(clock.data); if now <= 0 {
+			rollback(database); outcome = {
+				kind = .Failed,
+				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+			}; return
+		}
+	}
 	committed := false
 	defer if !committed do rollback(database)
-	outcome = check_proof(database, proof, now)
+	outcome = check_service_proof(database, proof, now)
 	if outcome.kind != .Ok do return
 	switch action {
 	case "password":
@@ -81,7 +110,8 @@ mutate_account :: proc(
 			decode_count,
 		)
 		if outcome.kind != .Ok do return
-		if account.password_hash == "" && remaining == 0 {outcome = {
+		if account.password_hash == "" && remaining == 0 {
+			outcome = {
 				kind = .Conflict,
 			}
 			return
