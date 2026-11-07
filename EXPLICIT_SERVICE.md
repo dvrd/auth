@@ -46,8 +46,10 @@ cache/limiter state changes under locks. Callback concurrency belongs to the hos
 
 A mixed application can call `host.handles` and `host.handle(&app.service,...)`.
 `host.handle_with_call` accepts a trusted explicit identity/time scope for other
-hosts/tests. Do not supply identity from forwarded headers without a separate
-trusted-proxy policy. Socket hosts format peer IP into bounded stack storage.
+hosts/tests. For opt-in proxy identity, use `host.Adapter` with an injected
+`Identity_Resolver`; see [Saba identity policy](saba/README.md) for explicit CIDRs,
+strict XFF parsing and lifetime rules. Default socket hosts ignore forwarding
+headers and format peer IP into bounded stack storage.
 No connection-wrapper allocation or per-request service allocation is needed.
 
 Set `service.mail={data=...,send=...}` for mail. Nil mail disables email actions;
@@ -75,7 +77,8 @@ the same global/peer budget. Its marker is trusted one-request accounting metada
 bound to Service/peer/timestamps/strength. Never marshal, save or reuse it on a
 later request. Read admission can upgrade once to mutation without double charge.
 Rate limits remain process/Config local; this adds neither distributed admission
-nor trusted proxy identity. Active limiter buckets are bounded and not evicted.
+nor automatic proxy trust. Optional host policy is explicit; active limiter
+buckets are bounded and not evicted.
 
 `Call.now_unix` is admission metadata, not lasting authority. Service.clock is
 read again after password/provider work. Atomic stores obtain fresh time after

@@ -10,6 +10,7 @@ import db "shared:kakunou"
 import server "shared:saba/core"
 State :: struct {
 	service: ^auth.Service,
+	adapter: host.Adapter,
 	control: server.Server_Control,
 	result:  bool,
 }
@@ -28,15 +29,36 @@ main :: proc() {
 	state := State {
 		service = &service,
 	}
+	// Optional proxy policy is test-owned and stable through thread shutdown.
+	mode := os.get_env("AUTH_TEST_PROXY", context.temp_allocator)
+	ranges: [2]host.Proxy_Range
+	ranges[0], _ = host.parse_proxy_range("127.0.0.0/8")
+	ranges[1], _ = host.parse_proxy_range("10.0.0.0/8")
+	policy := host.Trusted_Proxy_Policy {
+		ranges = ranges[:],
+	}
+	if mode == "untrusted" do policy.ranges = ranges[1:]
+	state.adapter = {
+		service = &service,
+	}
+	if mode != "" {
+		resolver, ok := host.trusted_proxy_resolver(&policy); assert(ok)
+		state.adapter.identity = resolver
+	}
 	worker := thread.create_and_start_with_poly_data(&state, proc(p: ^State) {
+		handler: server.Handler = host.handler
+		data: rawptr = p.service
+		if os.get_env("AUTH_TEST_PROXY", context.temp_allocator) != "" {
+			handler = host.adapter_handler; data = &p.adapter
+		}
 		p.result = server.serve(
 			{
 				port = 0,
 				workers = 2,
 				max_connections = 32,
 				initial_connections = 2,
-				handler = host.handler,
-				handler_data = p.service,
+				handler = handler,
+				handler_data = data,
 				control = &p.control,
 				timeouts = {
 					header = 10 * time.Second,

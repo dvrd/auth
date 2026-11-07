@@ -48,8 +48,10 @@ by generated account links. The package serves JSON and redirects, not UI assets
 
 The limiter uses socket peers rather than forwarded headers. Budgets are local to
 one Config/process: 200 mutations/OAuth requests per minute globally, 30 per peer,
-and 10 credential/email attempts per account. Account for trusted reverse proxies
-and multiple instances in the deployment topology. Generic email responses do not
+and 10 credential/email attempts per account. The explicit `shared:auth/saba` host
+offers an [opt-in trusted-proxy resolver](saba/README.md); the legacy convenience
+host keeps socket-peer identity. Multiple instances need separate deployment-wide
+admission when quotas must be shared. Generic email responses do not
 reveal account existence by status or body, but are not timing-independent.
 
 ## API and lifecycle

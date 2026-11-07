@@ -20,10 +20,34 @@ handler :: proc(
 	conn: ^server.Connection,
 	request: ^server.Request,
 ) -> server.Response {return handle(cast(^core.Service)data, conn, request)}
+// Adapter is an optional host-owned service/resolver bundle for server.handler_data.
+Adapter :: struct {
+	service:  ^core.Service,
+	identity: Identity_Resolver,
+}
+adapter_handler :: proc(
+	data: rawptr,
+	conn: ^server.Connection,
+	request: ^server.Request,
+) -> server.Response {
+	adapter := cast(^Adapter)data
+	if adapter == nil do return {status = .Internal_Server_Error}
+	return handle_with_identity(adapter.service, conn, request, adapter.identity)
+}
+
 handle :: proc(
 	service: ^core.Service,
 	conn: ^server.Connection,
 	request: ^server.Request,
+) -> server.Response {
+	return handle_with_identity(service, conn, request, {})
+}
+
+handle_with_identity :: proc(
+	service: ^core.Service,
+	conn: ^server.Connection,
+	request: ^server.Request,
+	resolver: Identity_Resolver,
 ) -> server.Response {
 	if service == nil || conn == nil || request == nil || service.clock.now_unix == nil {
 		return {status = .Internal_Server_Error}
@@ -31,8 +55,14 @@ handle :: proc(
 	peer, e := net.peer_endpoint(conn.socket); if e != .None {
 		return {status = .Internal_Server_Error}
 	}
+	address := canonical_address(peer.address)
+	if resolver.resolve != nil {
+		resolved, ok := resolver.resolve(resolver.data, address, request.headers)
+		if !ok || resolved == nil do return {status = .Bad_Request}
+		address = canonical_address(resolved)
+	}
 	storage: [128]u8
-	identity := fmt.bprintf(storage[:], "%v", peer.address)
+	identity := fmt.bprintf(storage[:], "%v", address)
 	call := core.Call {
 		allocator     = request.allocator,
 		peer_identity = identity,
