@@ -71,7 +71,7 @@ legacy_handle :: proc(
 		query              = request.query,
 		headers            = request.headers,
 		body               = request.body,
-		has_content_length = request.has_content_length,
+		has_content_length = request.has_content_length || request.chunked,
 	}
 	response := mapping.handle(&service, call, &mapped)
 	if mapped.route.pattern != "" {

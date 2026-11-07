@@ -15,15 +15,16 @@ with tempfile.TemporaryDirectory(prefix='auth-wire-',dir=a.report.parent) as tem
   reader=threading.Thread(target=read,daemon=True);reader.start()
   ready=pending.get(timeout=10);assert ready.startswith('ready '),ready
   conn=http.client.HTTPConnection('127.0.0.1',int(ready.split()[1]),timeout=30)
-  def request(method,path,payload=None,cookie=None):
+  def request(method,path,payload=None,cookie=None,chunked=False):
    headers={};body=None
    if payload is not None:headers['Content-Type']='application/json';body=json.dumps(payload)
    if cookie:headers['Cookie']=cookie
-   conn.request(method,path,body,headers);response=conn.getresponse();data=response.read();fields=dict(response.getheaders())
+   if chunked:body=iter([body[:len(body)//2].encode(),body[len(body)//2:].encode()])
+   conn.request(method,path,body,headers,encode_chunked=chunked);response=conn.getresponse();data=response.read();fields=dict(response.getheaders())
    assert fields.get('Connection')=='keep-alive',fields
    return response.status,fields,json.loads(data) if data else None
   old='a sufficiently long fixture password';new='a new sufficiently long fixture password'
-  status,headers,created=request('POST','/api/v1/accounts',{'email':'wire@example.test','password':old});assert status==201,(status,created);assert not created['verification_sent'];groups.append('signup using explicit Service and nil mail')
+  status,headers,created=request('POST','/api/v1/accounts',{'email':'wire@example.test','password':old},chunked=True);assert status==201,(status,created);assert not created['verification_sent'];groups.append('chunked JSON signup using explicit Service and nil mail')
   status,headers,session=request('POST','/api/v1/sessions',{'email':'wire@example.test','password':old});assert status==201,(status,session);cookie=headers['Set-Cookie'].split(';',1)[0]
   status,_,current=request('GET','/api/v1/session',cookie=cookie);assert status==200 and current['id']==session['id'];groups.append('login and restore on one persistent socket')
   for _ in range(3):
