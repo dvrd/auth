@@ -6,6 +6,10 @@ Prefer `shared:auth/core`; see [explicit services and adapters](EXPLICIT_SERVICE
 For bounded synchronous work on Saba, select the optional
 [`shared:auth/offload` adapter](offload/README.md).
 
+Operation/connection/global limits for the optional adapters are described in
+[resource budgets](RESOURCE_BUDGETS.md). Core Service/Store/crypto semantics stay
+independent of these adapters.
+
 The convenience `shared:auth` import retains the existing Saba/Kakunou facade.
 Install this repository at `$(odin root)/shared/auth` and import `shared:auth`.
 It has no application imports or dependency on application tables, pages, or assets.

@@ -1,9 +1,11 @@
 package main
 
+import rt "base:runtime"
 import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:sync"
+import budget "core:sync/budget"
 import "core:thread"
 import "core:time"
 import pool "shared:async/offload"
@@ -15,6 +17,8 @@ import db "shared:kakunou"
 import server "shared:saba/core"
 
 State :: struct {
+	resources:                    budget.Scope,
+	resource_tracker:             mem.Tracking_Allocator,
 	mail_release:                 sync.Sema,
 	mail_hold:                    bool,
 	mail_calls:                   int,
@@ -98,6 +102,7 @@ serve :: proc(state: ^State) {
 			handler = route,
 			handler_data = state,
 			control = &state.control,
+			resources = {parent = state.resources},
 			observability = {data = state, on_complete = observe},
 			timeouts = {response = 30 * time.Second},
 			keep_alive = {enabled = true, max_requests = 64, idle_timeout = 30 * time.Second},
@@ -117,6 +122,12 @@ main :: proc() {
 		clock  = host.system_clock(),
 	}
 	state: State
+	mem.tracking_allocator_init(&state.resource_tracker, rt.heap_allocator(), rt.heap_allocator())
+	application, created := budget.create_root(
+		{bytes = 256 * mem.Megabyte, streams = 128, jobs = 128},
+		mem.tracking_allocator(&state.resource_tracker),
+	)
+	assert(created == .None); state.resources = application
 	configure(&state, &service, &config)
 	assert(pool.init(&state.password, {workers = 2, capacity = 4}) == .None)
 	assert(pool.init(&state.database, {workers = 1, capacity = 8}) == .None)
@@ -139,12 +150,22 @@ main :: proc() {
 	_, ready := server.server_endpoint(&state.control); assert(ready)
 	command: [1]u8; os.read(os.stdin, command[:]); server.stop_server(&state.control)
 	thread.join(worker); thread.destroy(worker); assert(state.result)
+	view, observed := budget.snapshot(state.resources); assert(observed == .None)
+	assert(view.used.jobs == 1 && view.used.running == 1 && view.used.bytes > 0)
 	fmt.printf("retired %d\n", sync.atomic_load(&state.late_finished)); os.flush(os.stdout)
 	os.read(os.stdin, command[:]); sync.post(&state.late_release)
 	lanes := []^pool.Pool{&state.password, &state.database, &state.provider}
 	for lane in lanes {
 		pool.shutdown(lane); assert(pool.join(lane) == .None); assert(pool.destroy(lane) == .None)
 	}
+	view, observed = budget.snapshot(state.resources); assert(observed == .None)
+	assert(view.used == (budget.Usage{}) && view.scope_nodes == 1)
+	budget.release_scope(&state.resources)
+	assert(
+		state.resource_tracker.current_memory_allocated == 0 &&
+		len(state.resource_tracker.bad_free_array) == 0,
+	)
+	mem.tracking_allocator_destroy(&state.resource_tracker)
 	row, found, outcome := service.store.ops.find_account_by_email(
 		service.store.data,
 		{allocator = context.temp_allocator, clock = service.clock},

@@ -5,7 +5,9 @@ import mapping "../http"
 import identity "../saba"
 import rt "base:runtime"
 import "core:mem"
+import charged "core:mem/budget"
 import "core:strings"
+import budget "core:sync/budget"
 import "core:time"
 import pool "shared:async/offload"
 import server "shared:saba/core"
@@ -25,6 +27,8 @@ Adapter :: struct {
 @(private)
 Job :: struct {
 	arena:        mem.Dynamic_Arena,
+	allocator:    mem.Allocator,
+	binding:      charged.Binding,
 	service:      ^core.Service,
 	request:      mapping.Request,
 	peer:         string,
@@ -49,8 +53,8 @@ handler :: proc(
 	request.route = route.pattern
 	lane := select_lane(config, route.id)
 	if lane == nil do return {status = .Service_Unavailable}
-	job := new_job(config.service)
-	if job == nil do return {status = .Internal_Server_Error}
+	job := new_job(config.service, request.resources)
+	if job == nil do return allocation_failure(request)
 	allocator := mem.dynamic_arena_allocator(&job.arena)
 	peer, status := identity.resolve_identity(conn, request, config.identity, allocator)
 	if status != .None {
@@ -58,12 +62,12 @@ handler :: proc(
 	}
 	job.peer = peer
 	if !snapshot(job, request) {
-		drop(job); return {status = .Internal_Server_Error}
+		drop(job); return allocation_failure(request)
 	}
 	work := pool.Work{job, run, drop}
 	response, ok := adapter.response(lane, &work, build, config.timeout)
 	if !ok {
-		drop(job); return {status = .Internal_Server_Error}
+		drop(job); return allocation_failure(request)
 	}
 	return response
 }
@@ -86,18 +90,35 @@ select_lane :: proc(config: ^Adapter, route: mapping.Route_ID) -> ^pool.Pool {
 }
 
 @(private)
-new_job :: proc(service: ^core.Service) -> ^Job {
-	job, error := new(Job, rt.heap_allocator())
-	if error != nil || job == nil do return nil
-	job.service = service
+new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
+	allocator := rt.heap_allocator()
+	binding: charged.Binding
+	if budget.same_scope(scope, scope) {
+		owner, error := charged.create(scope)
+		if error.kind != .None do return nil
+		binding = owner; allocator = charged.allocator(owner)
+	}
+	job, error := new(Job, allocator)
+	if error != nil || job == nil {
+		charged.release(&binding); return nil
+	}
+	job.service, job.allocator, job.binding = service, allocator, binding
 	mem.dynamic_arena_init(
 		&job.arena,
-		block_allocator = rt.heap_allocator(),
-		array_allocator = rt.heap_allocator(),
+		block_allocator = allocator,
+		array_allocator = allocator,
 		block_size = 16 * mem.Kilobyte,
 		out_band_size = 8 * mem.Kilobyte,
 	)
 	return job
+}
+
+@(private)
+allocation_failure :: proc(request: ^server.Request) -> server.Response {
+	if budget.same_scope(request.resources, request.resources) {
+		return {status = .Service_Unavailable, close_connection = true}
+	}
+	return {status = .Internal_Server_Error}
 }
 
 @(private)
@@ -159,7 +180,10 @@ build :: proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool)
 @(private)
 drop :: proc(data: rawptr) {
 	job := cast(^Job)data
+	allocator, binding := job.allocator, job.binding
+	job.binding = {}
 	server.release_request_context(&job.cancellation)
 	mem.dynamic_arena_destroy(&job.arena)
-	free(job, rt.heap_allocator())
+	free(job, allocator)
+	charged.release(&binding)
 }

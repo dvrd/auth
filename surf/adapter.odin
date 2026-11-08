@@ -1,6 +1,8 @@
 package auth_surf
 import core "../core"
 import "core:mem"
+import charged "core:mem/budget"
+import budget "core:sync/budget"
 import "core:strings"
 import http "shared:http"
 import surf "shared:surf"
@@ -43,6 +45,12 @@ exchange :: proc(
 		}
 	}
 	config := (cast(^Adapter)data).config
+	if scope, covered := covered_scope(allocator); covered {
+		if budget.same_scope(config.scope, config.scope) && !budget.covers(scope, config.scope) {
+			return 0, nil, false
+		}
+		config.scope, config.allocator_scope = scope, scope
+	}
 	config.max_body_size =
 		min(64 * 1024, config.max_body_size) if config.max_body_size > 0 else 64 * 1024
 	config.max_redirects = 0; config.allow_http = false
@@ -61,4 +69,29 @@ exchange :: proc(
 	}
 	copy(copied, response.body)
 	return response.status, copied, true
+}
+
+// Auth ports receive a caller-owned allocator. A known Dynamic_Arena is covered
+// only when every backing allocator has the same managed default scope. This is
+// a host ownership contract, not raw-pointer inference: the arena and its Binding
+// remain live throughout the synchronous port call, and hosts must not externally
+// rebind its private backing allocations. A Scope reference does not own the arena.
+@(private)
+covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
+	if scope, managed := charged.allocator_scope(allocator); managed do return scope, true
+	if allocator.procedure != mem.dynamic_arena_allocator_proc || allocator.data == nil {
+		return {}, false
+	}
+	arena := cast(^mem.Dynamic_Arena)allocator.data
+	scope, managed := charged.allocator_scope(arena.block_allocator)
+	if !managed do return {}, false
+	arrays := []mem.Allocator{
+		arena.used_blocks.allocator, arena.unused_blocks.allocator,
+		arena.out_band_allocations.allocator,
+	}
+	for source in arrays {
+		other, tracked := charged.allocator_scope(source)
+		if !tracked || !budget.same_scope(scope, other) do return {}, false
+	}
+	return scope, true
 }

@@ -1,8 +1,12 @@
 package main
+import rt "base:runtime"
 import "core:crypto/tls"
 import "core:fmt"
 import "core:mem"
+import charged "core:mem/budget"
 import "core:os"
+import "core:strings"
+import budget "core:sync/budget"
 import "core:time"
 import auth "shared:auth/core"
 import host "shared:auth/surf"
@@ -16,6 +20,9 @@ main :: proc() {
 			max_redirects = 5,
 			tls = {root_cas = roots.roots[:roots.count]},
 		},
+	}
+	if strings.has_prefix(mode, "managed") {
+		managed_case(&adapter, url, mode); return
 	}
 	if mode == "limit" {
 		adapter.config.max_body_size = 8
@@ -44,4 +51,46 @@ main :: proc() {
 	}
 	assert(tracker.current_memory_allocated == 0 && len(tracker.bad_free_array) == 0)
 	fmt.println(mode, "owned response and preflight pass")
+}
+
+managed_case :: proc(adapter: ^host.Adapter, url, mode: string) {
+	tracker: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracker, rt.heap_allocator(), rt.heap_allocator())
+	backing := mem.tracking_allocator(&tracker)
+	limit: u64 = 8 * mem.Megabyte
+	if mode == "managed-denied" do limit = 32 * mem.Kilobyte
+	scope, error := budget.create_root({bytes = limit, streams = 1}, backing)
+	assert(error == .None)
+	binding, bound := charged.create(scope, {backing = backing, metadata_allocator = backing})
+	assert(bound.kind == .None)
+	arena: mem.Dynamic_Arena
+	allocator := charged.allocator(binding)
+	mem.dynamic_arena_init(
+		&arena,
+		block_allocator = allocator,
+		array_allocator = allocator,
+		block_size = 16 * mem.Kilobyte,
+		out_band_size = 8 * mem.Kilobyte,
+	)
+	client := host.client(adapter)
+	status, body, ok := client.exchange(
+		client.data,
+		{method = "GET", url = url},
+		mem.dynamic_arena_allocator(&arena),
+	)
+	view, snapshot_error := budget.snapshot(scope); assert(snapshot_error == .None)
+	assert(view.used.streams == 0)
+	if mode == "managed-denied" {
+		assert(!ok && status == 0 && len(body) == 0 && view.rejected > 0)
+	} else {
+		assert(ok && status == 200 && string(body) == "owned-response")
+		assert(view.peak.bytes >= mem.Megabyte && view.used.bytes > 0)
+	}
+	mem.dynamic_arena_destroy(&arena)
+	view, snapshot_error = budget.snapshot(scope); assert(snapshot_error == .None)
+	assert(view.used == (budget.Usage{}))
+	charged.release(&binding); budget.release_scope(&scope)
+	assert(tracker.current_memory_allocated == 0 && len(tracker.bad_free_array) == 0)
+	mem.tracking_allocator_destroy(&tracker)
+	fmt.println(mode, "charged auth port and physical arena release pass")
 }

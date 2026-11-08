@@ -51,9 +51,20 @@ resolver is bounded and runs only on the connection owner.
 
 Saba's deferred timeout caps waiting even when handler_timeout is zero; a nonzero
 request deadline also caps it. Waiting monitors peer close while retaining at
-most the normal header limit of pipelined input. This change adds no global byte
-budget or asynchronous provider transport; those remain separate work.
+most the normal header limit of pipelined input. Managed Saba requests now carry
+operation/connection/global byte, stream and
+job limits; see [resource budgets](../RESOURCE_BUDGETS.md). Native asynchronous
+provider transport and universal process-memory accounting remain separate work.
 
 See [validation](../RESULTS91.md) and the reproducible owned wire fixture in
 `tests/wire.py`. Tests use synthetic provider/mail ports and owned local SQLite;
 no live provider, credential, deployment, or full application migration is claimed.
+
+
+Managed requests give the job an independent charged allocator Binding. Its own
+record and both Dynamic_Arena backing allocators use that Binding; actual heap
+backing remains charged after connection/runtime retirement until the job drops.
+The shared offload pool accounts one queued/running/held job through physical
+cleanup. Allocation pressure before submission produces503 without changing the
+Service/Store transaction or quota policy. Legacy unscoped host requests retain
+the previous unmanaged allocation behavior.
