@@ -2,6 +2,8 @@ package auth_saba
 import core "../core"
 import mapping "../http"
 import "core:fmt"
+import "core:mem"
+import "core:strings"
 import "core:net"
 import "core:time"
 import server "shared:saba/core"
@@ -52,17 +54,8 @@ handle_with_identity :: proc(
 	if service == nil || conn == nil || request == nil || service.clock.now_unix == nil {
 		return {status = .Internal_Server_Error}
 	}
-	peer, e := net.peer_endpoint(conn.socket); if e != .None {
-		return {status = .Internal_Server_Error}
-	}
-	address := canonical_address(peer.address)
-	if resolver.resolve != nil {
-		resolved, ok := resolver.resolve(resolver.data, address, request.headers)
-		if !ok || resolved == nil do return {status = .Bad_Request}
-		address = canonical_address(resolved)
-	}
-	storage: [128]u8
-	identity := fmt.bprintf(storage[:], "%v", address)
+	identity, status := resolve_identity(conn, request, resolver, request.allocator)
+	if status != .None do return {status = status}
 	call := core.Call {
 		allocator     = request.allocator,
 		peer_identity = identity,
@@ -95,4 +88,26 @@ handle_with_call :: proc(
 		request.route = mapped.route.pattern
 	}
 	return {status = response.status, headers = response.headers, body = response.body}
+}
+
+// Resolve on the connection owner and copy out of socket/stack/request storage.
+// allocator must belong to the caller; an offload job supplies its own arena.
+resolve_identity :: proc(
+	conn: ^server.Connection, request: ^server.Request, resolver: Identity_Resolver,
+	allocator: mem.Allocator,
+) -> (string, server.HTTP_Status) {
+	if conn == nil || request == nil do return "", .Internal_Server_Error
+	peer, error := net.peer_endpoint(conn.socket)
+	if error != .None do return "", .Internal_Server_Error
+	address := canonical_address(peer.address)
+	if resolver.resolve != nil {
+		resolved, ok := resolver.resolve(resolver.data, address, request.headers)
+		if !ok || resolved == nil do return "", .Bad_Request
+		address = canonical_address(resolved)
+	}
+	storage: [128]u8
+	text := fmt.bprintf(storage[:], "%v", address)
+	owned, allocation_error := strings.clone(text, allocator)
+	if allocation_error != nil do return "", .Internal_Server_Error
+	return owned, .None
 }
