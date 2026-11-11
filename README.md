@@ -13,9 +13,10 @@ independent of these adapters.
 The convenience `shared:auth` import retains the existing Saba/Kakunou facade.
 Install this repository at `$(odin root)/shared/auth` and import `shared:auth`.
 It has no application imports or dependency on application tables, pages, or assets.
-The convenience import requires Odin, system SQLite, and libcurl with asynchronous
-DNS. Core imports none of Saba, SQLite, curl or Surf. Import adapters explicitly
-to select their dependency closure.
+The convenience import requires Odin and system SQLite. Its outbound HTTPS client
+is Surf: verified TLS, no redirects or proxies, a 64 KiB body, and separate setup
+and total deadlines. It does not link libcurl. Core imports none of Saba, SQLite,
+curl or Surf. Import adapters explicitly to select their dependency closure.
 
 ## Legacy convenience integration
 

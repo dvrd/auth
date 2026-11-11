@@ -7,7 +7,7 @@
 | `shared:auth/http` | Transport-independent mapping of the existing27 routes |
 | `shared:auth/saba` | Optional Saba-core handler using an application-owned Service |
 | `shared:auth/surf` | Optional native HTTP port with explicit Surf configuration |
-| `shared:auth` | Compatibility facade, environment loading and legacy curl/ambient connection bridge |
+| `shared:auth` | Compatibility facade, environment loading and legacy HTTPS bridge over Surf |
 
 Core has no Saba, SQLite, curl or Surf import, implicit host state, environment
 lookup, installed clock, network executor or background worker. Config validates
@@ -105,14 +105,19 @@ Wrappers convert it into the new core proof with reauth_until=0. New typed calle
 receive the stronger explicit deadline proof; legacy helpers cannot invent that
 missing deadline. All previous public root names and the eight legacy tests are
 preserved. Root HTTP entry points use the shared typed mapper; legacy helper
-wrappers and the old environment/curl callbacks remain for source compatibility.
+wrappers and the old environment callback remain for source compatibility.
 
-The native Surf adapter is explicit opt-in: keep `auth_surf.Adapter` stable and
-assign `service.http=auth_surf.client(&adapter)`. It enforces HTTPS, GET/POST, no
-redirect following and at most64KiB body; caller-specified smaller limits apply.
-It copies the response into the request allocator before destroying Surf's owner.
-Trust roots and deadlines are explicit Surf Config. Curl parity and TLS1.2 are
-separate work; the legacy curl callback is not silently removed.
+The legacy `Client` callback stays. `https_exchange` now calls Surf rather than
+libcurl: HTTPS only, GET/POST, no redirects or proxies, at most 64 KiB, and
+`HTTPS_Options` for a private CA plus setup and total deadlines. A completed
+non-2xx is still success. The returned body borrows the temporary allocator.
+Nothing is retried. The opt-in Surf adapter is unchanged: keep
+`auth_surf.Adapter` stable and assign `service.http=auth_surf.client(&adapter)`.
+It enforces the same HTTPS, GET/POST, no-redirect and 64 KiB bounds; a smaller
+configured body limit still applies. It copies the response into the request
+allocator before destroying Surf's owner. Trust roots and deadlines there are
+explicit Surf Config. This does not certify TLS 1.2, credential refresh, or an
+async client.
 
 ## Validation
 
