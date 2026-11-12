@@ -1,7 +1,6 @@
 package auth_core
 import "core:crypto/rsa"
 import "core:encoding/json"
-import "core:mem"
 import "core:strings"
 import "core:sync"
 apple_key :: proc(

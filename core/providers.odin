@@ -146,7 +146,6 @@ bearer_identity :: proc(
 	identity: Upstream_Identity,
 	ok: bool,
 ) {
-	config := service.config
 	allocator := call.allocator
 
 	access, found := json_string_field(token_response, "access_token", allocator)
@@ -209,7 +208,6 @@ github_identity :: proc(
 	identity: Upstream_Identity,
 	ok: bool,
 ) {
-	config := service.config
 	allocator := call.allocator
 
 	access, found := json_string_field(token_response, "access_token", allocator)

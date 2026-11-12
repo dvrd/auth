@@ -156,10 +156,10 @@ complete_provider_login_with_clock :: proc(
 	}
 	if identity_found {
 		if verified && email != "" {
-			email_text, bind := one_text(email)
-			if bind.kind != .Ok {
+			email_text, bind_error := one_text(email)
+			if bind_error.kind != .Ok {
 				rollback(database)
-				outcome = bind
+				outcome = bind_error
 				return
 			}
 			outcome = write_row(
