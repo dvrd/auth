@@ -1,6 +1,27 @@
 """Local Saba-core/auth/SQLite fixture. Owns all server processes and sockets."""
 import argparse, base64, hashlib, http.client, json, os, queue, subprocess, tempfile, threading, time
 from pathlib import Path
+def wait_password_admission(observe, clock=time.monotonic, pause=time.sleep):
+    """Observe worker dequeue; submitting four requests does not schedule two workers."""
+    started = clock()
+    deadline = started + 3
+    first = last = None
+    samples = 0
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise AssertionError('password admission timeout: expected=(2, 2, 4) '
+                f'first={first} last={last} samples={samples} elapsed={clock()-started:.3f}')
+        last = observe(remaining)
+        samples += 1
+        if first is None:
+            first = last
+        if clock() < deadline and last == (2, 2, 4):
+            return dict(state=last, first_state=first, samples=samples,
+                        seconds=clock()-started)
+        pause(min(.005, max(0, deadline-clock())))
+
+
 p = argparse.ArgumentParser()
 p.add_argument('--odin', required=True)
 p.add_argument('--report', required=True, type=Path)
@@ -60,10 +81,17 @@ with tempfile.TemporaryDirectory(prefix='auth-wire-', dir=a.report.parent) as te
         for client in clients:
             client.request('POST', '/api/v1/sessions', payload, {'Content-Type': 'application/json'})
         probe = http.client.HTTPConnection('127.0.0.1', conn.port, timeout=5)
-        probe.request('GET', '/stats')
-        stats = probe.getresponse()
-        state = tuple(map(int, stats.read().split()))
-        assert state == (2, 2, 4), state
+        def password_stats(remaining):
+            probe.timeout = remaining
+            if probe.sock is not None:
+                probe.sock.settimeout(remaining)
+            probe.request('GET', '/stats')
+            stats = probe.getresponse()
+            assert stats.status == 200, stats.status
+            return tuple(map(int, stats.read().split()))
+        password_admission = wait_password_admission(password_stats)
+        probe.timeout = 5
+        probe.sock.settimeout(5)
         probe.request('POST', '/api/v1/sessions', payload, {'Content-Type': 'application/json'})
         overloaded = probe.getresponse()
         overloaded.read()
@@ -232,7 +260,8 @@ with tempfile.TemporaryDirectory(prefix='auth-wire-', dir=a.report.parent) as te
         assert len(salt) == 16 and len(digest) == 32
         assert hashlib.pbkdf2_hmac('sha256', new.encode(), salt, 600000) == digest
         groups.append('independent Python PBKDF2 verification of stored 600000-iteration password hash')
-        a.report.write_text(json.dumps({'passed': True, 'groups': groups, 'count': len(groups), 'sanitizer': a.sanitize}, indent=2) + '\n')
+        a.report.write_text(json.dumps({'passed': True, 'groups': groups, 'count': len(groups),
+            'sanitizer': a.sanitize, 'password_admission': password_admission}, indent=2) + '\n')
         print(str(len(groups)) + ' offload wire groups passed')
     finally:
         if proc.poll() is None:
