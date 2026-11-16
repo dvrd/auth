@@ -83,13 +83,13 @@ passwords_are_validated_hashed_and_checked :: proc(t: ^testing.T) {
 email_validation_normalizes_without_a_mail_transport :: proc(t: ^testing.T) {
 	value, ok := auth.normalize_email(" Person+tag@Example.test ")
 	testing.expect(t, ok && value == "person+tag@example.test", "canonical email")
-	for value in ([]string {
+	for invalid in ([]string {
 			"missing-at-sign",
 			"person@example.test\r\nBcc: other@example.test",
 			"a..b@example.test",
 			"Name <a@example.test>",
 		}) {
-		_, valid := auth.normalize_email(value)
+		_, valid := auth.normalize_email(invalid)
 		testing.expect(t, !valid, "invalid address rejected")
 	}
 }

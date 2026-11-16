@@ -1,1 +1,0 @@
-Offline test-only RSA public JWK and signed Apple-shaped token. The private key was generated locally with OpenSSL solely for these tests and discarded. Fixed timestamp1700000000, expiration1700000005, nonceSHA256hex(fixture-cookie), audiencefixture-client. These are synthetic fixtures, not provider credentials.
