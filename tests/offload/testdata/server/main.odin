@@ -119,6 +119,7 @@ main :: proc() {
 		store  = sqlite.store(database),
 		clock  = host.system_clock(),
 	}
+	assert(auth.service_init(&service))
 
 	state: State
 	mem.tracking_allocator_init(&state.resource_tracker, rt.heap_allocator(), rt.heap_allocator())
@@ -201,7 +202,7 @@ provider_http :: proc(p: rawptr, request: auth.HTTP_Request, _: mem.Allocator) -
 	state := cast(^State)p
 	sync.atomic_add(&state.provider_calls, 1)
 
-	if request.url == auth.token_url(.Google) {
+	if request.url == auth.PROVIDERS[.Google].token_url {
 		assert(sync.sema_wait_with_timeout(&state.provider_release, 10 * time.Second))
 		return 200, transmute([]u8)string(`{"access_token":"owned-fixture"}`), true
 	}

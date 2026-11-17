@@ -1,6 +1,7 @@
 package tests
 
 import auth ".."
+import sqlite "shared:auth/sqlite"
 import "core:fmt"
 import "core:testing"
 import db "shared:kakunou"
@@ -15,9 +16,9 @@ legacy_account_proof_needs_no_ambient_configuration :: proc(t: ^testing.T) {
 	}
 
 	defer db.close(database)
-	id, _, created := auth.create_password_account(database, "proof@example.test", "fixture-hash", auth.unix_now())
+	id, _, created := sqlite.create_password_account(database, "proof@example.test", "fixture-hash", sqlite.unix_now())
 	assert(created.kind == .Ok)
-	_, token, issued := auth.create_session(database, id, auth.unix_now())
+	_, token, issued := sqlite.create_session(database, id, sqlite.unix_now())
 	assert(issued.kind == .Ok)
 	conn := server.Connection {
 		database = database,

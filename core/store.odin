@@ -121,8 +121,12 @@ Attach_Identity_Input :: struct {
 // Mutations must atomically recheck session/password snapshots, expiry and
 // proof.reauth_until with a fresh scope.clock read AFTER acquiring their lock;
 // consume one-use state together with dependent writes and roll back on failure.
-// Input.now is an initial hint, never delayed authorization authority. Session
-// reads which expire/refresh records also require atomicity. No mail/HTTP/user
+// Input.now is an initial hint, never delayed authorization authority.
+// find_session is read-mostly: it observes the record in a plain read scope
+// and takes the write lock only when it must delete an expired or idle session
+// or refresh last_seen_at; the write step re-reads the record and the clock
+// under that lock, so a concurrent change in between is never acted on. Readers
+// must not assume find_session serialises with other readers. No mail/HTTP/user
 // callback runs inside a transaction; only the pure Clock is permitted there.
 // Failure outputs must be empty. Missing callbacks fail closed before writes.
 Store :: struct {

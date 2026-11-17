@@ -118,11 +118,66 @@ create_session :: proc(
 	return
 }
 
+// Reads in a plain read transaction. Only a row that must be deleted (expired
+// or idle) or whose last_seen_at needs the 60 second refresh takes the write
+// lock, and then re-reads under it with a fresh clock, so a concurrent change
+// between the two steps is never acted on.
 find_session :: proc(
 	database: ^db.SQLite_DB,
 	token_hash: string,
 	initial_now: i64,
 	clock := core.Clock{},
+) -> (
+	session: Session_Record,
+	found: bool,
+	outcome: Outcome,
+) {
+	now: i64
+	now, outcome = begin_read_at(database, initial_now, clock)
+	if outcome.kind != .Ok {
+		return
+	}
+	committed := false
+	defer if !committed {
+		rollback(database)
+	}
+	found, outcome = fetch_session(database, token_hash, &session)
+	if outcome.kind != .Ok {
+		found = false
+		session = {}
+		return
+	}
+	if !found || !session_needs_write(session, now) {
+		outcome = commit(database)
+		committed = true
+		if outcome.kind != .Ok {
+			found = false
+			session = {}
+		}
+
+		return
+	}
+	outcome = commit(database)
+	committed = true
+	found = false
+	session = {}
+	if outcome.kind != .Ok {
+		return
+	}
+
+	return find_session_writing(database, token_hash, initial_now, clock)
+}
+
+session_needs_write :: proc(session: Session_Record, now: i64) -> bool {
+	return session.expires_at <= now || session.last_seen_at + SESSION_IDLE_SECONDS <= now || now - session.last_seen_at >= 60
+}
+
+// Deletes an expired or idle session and refreshes last_seen_at, atomically.
+find_session_writing :: proc(
+	database: ^db.SQLite_DB,
+	token_hash: string,
+	initial_now: i64,
+	clock: core.Clock,
 ) -> (
 	session: Session_Record,
 	found: bool,

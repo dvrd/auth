@@ -28,6 +28,7 @@ main :: proc() {
 		store  = sqlite.store(database),
 		clock  = host.system_clock(),
 	}
+	assert(auth.service_init(&service))
 
 	state := State {
 		service = &service,

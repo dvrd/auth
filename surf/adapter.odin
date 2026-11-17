@@ -83,7 +83,6 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 // a host ownership contract, not raw-pointer inference: the arena and its Binding
 // remain live throughout the synchronous port call, and hosts must not externally
 // rebind its private backing allocations. A Scope reference does not own the arena.
-@(private)
 covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
 	if scope, managed := charged.allocator_scope(allocator); managed {
 		return scope, true

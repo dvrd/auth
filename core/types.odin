@@ -237,34 +237,28 @@ Config :: struct {
 	mail_data:      rawptr,
 }
 
+// Static OAuth endpoint data per provider: the one place names, hosts, token
+// URLs and scopes are written down.
+Provider_Endpoint :: struct {
+	name, authorize_host, token_url, scope: string,
+}
+
+@(rodata)
+PROVIDERS := [Provider]Provider_Endpoint {
+	.Google  = {"google", "accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "openid email profile"},
+	.Apple   = {"apple", "appleid.apple.com/auth/authorize", "https://appleid.apple.com/auth/token", "name email"},
+	.GitHub  = {"github", "github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "read:user user:email"},
+	.Twitter = {"twitter", "twitter.com/i/oauth2/authorize", "https://api.twitter.com/2/oauth2/token", "users.read"},
+}
+
 provider_from_name :: proc(name: string) -> (provider: Provider, ok: bool) {
-	switch name {
-	case "google":
-		return .Google, true
-	case "apple":
-		return .Apple, true
-	case "github":
-		return .GitHub, true
-	case "twitter":
-		return .Twitter, true
+	for endpoint, candidate in PROVIDERS {
+		if endpoint.name == name {
+			return candidate, true
+		}
 	}
 
 	return
-}
-
-provider_name :: proc(provider: Provider) -> string {
-	switch provider {
-	case .Google:
-		return "google"
-	case .Apple:
-		return "apple"
-	case .GitHub:
-		return "github"
-	case .Twitter:
-		return "twitter"
-	}
-
-	return ""
 }
 
 Mail_Client :: proc(data: rawptr, recipient, subject, body: string) -> bool
@@ -275,12 +269,8 @@ Account_Proof :: struct {
 	reauth_until:              i64,
 }
 
-Account_Input :: struct {
-	email:    string `json:"email"`,
-	password: string `json:"password"`,
-}
-
-Session_Input :: struct {
+// Email and password of a sign-up or sign-in request.
+Credentials :: struct {
 	email:    string `json:"email"`,
 	password: string `json:"password"`,
 }
@@ -462,18 +452,15 @@ header_safe :: proc(value: string) -> bool {
 	return true
 }
 
-@(private)
 is_digit :: proc(character: rune) -> bool {
 	return character >= '0' && character <= '9'
 }
 
-@(private)
 is_alphanumeric :: proc(character: rune) -> bool {
 	return is_digit(character) || (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
 }
 
 // The unquoted local-part punctuation of RFC 5322 atext, plus the dot.
-@(private)
 is_email_local_symbol :: proc(character: rune) -> bool {
 	switch character {
 	case '.', '!', '#', '$', '%', '&', '\'', '*', '+', '-', '/', '=', '?', '^', '_', '`', '{', '|', '}', '~':

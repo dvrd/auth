@@ -16,7 +16,7 @@ callback_url :: proc(config: ^Config, provider: Provider, allocator: mem.Allocat
 	return fmt.aprintf(
 		"%s/api/v1/oauth/providers/%s/callback",
 		config.public_origin,
-		provider_name(provider),
+		PROVIDERS[provider].name,
 		allocator = allocator,
 	)
 }
@@ -30,10 +30,10 @@ authorize_location :: proc(
 	client := config.providers[provider]
 	location := fmt.aprintf(
 		"https://%s?client_id=%s&redirect_uri=%s&response_type=code&scope=%s&state=%s&code_challenge=%s&code_challenge_method=S256",
-		authorize_host(provider),
+		PROVIDERS[provider].authorize_host,
 		escape_query(client.client_id, allocator),
 		escape_query(callback_url(config, provider, allocator), allocator),
-		escape_query(provider_scope(provider), allocator),
+		escape_query(PROVIDERS[provider].scope, allocator),
 		escape_query(state, allocator),
 		escape_query(challenge, allocator),
 		allocator = allocator,
@@ -77,7 +77,7 @@ exchange :: proc(
 		service,
 		call,
 		"POST",
-		token_url(provider),
+		PROVIDERS[provider].token_url,
 		"application/x-www-form-urlencoded",
 		accept,
 		authorization,
@@ -344,38 +344,7 @@ json_i64 :: proc(value: json.Value) -> (i64, bool) {
 	return 0, false
 }
 
-authorize_host :: proc(provider: Provider) -> string {
-	switch provider {
-	case .Google:
-		return "accounts.google.com/o/oauth2/v2/auth"
-	case .Apple:
-		return "appleid.apple.com/auth/authorize"
-	case .GitHub:
-		return "github.com/login/oauth/authorize"
-	case .Twitter:
-		return "twitter.com/i/oauth2/authorize"
-	}
-
-	return ""
-}
-
-token_url :: proc(provider: Provider) -> string {
-	switch provider {
-	case .Google:
-		return "https://oauth2.googleapis.com/token"
-	case .Apple:
-		return "https://appleid.apple.com/auth/token"
-	case .GitHub:
-		return "https://github.com/login/oauth/access_token"
-	case .Twitter:
-		return "https://api.twitter.com/2/oauth2/token"
-	}
-
-	return ""
-}
-
 // RFC 3986 unreserved characters pass through percent-encoding untouched.
-@(private)
 is_unreserved :: proc(character: rune) -> bool {
 	switch character {
 	case '-', '.', '_', '~':
@@ -412,21 +381,6 @@ escape_query :: proc(value: string, allocator: mem.Allocator) -> string {
 	}
 
 	return string(encoded[:used])
-}
-
-provider_scope :: proc(provider: Provider) -> string {
-	switch provider {
-	case .Google:
-		return "openid email profile"
-	case .Apple:
-		return "name email"
-	case .GitHub:
-		return "read:user user:email"
-	case .Twitter:
-		return "users.read"
-	}
-
-	return ""
 }
 
 MAX_PROVIDER_BODY_BYTES :: 64 * 1024
@@ -546,7 +500,7 @@ begin_authorization :: proc(s: ^Service, c: Call, i: Authorize_Input) -> (r: Aut
 			client_state = i.state,
 			redirect_uri = i.redirect_uri,
 			code_challenge = i.code_challenge,
-			provider = provider_name(p),
+			provider = PROVIDERS[p].name,
 			verifier = verifier,
 			expires_at = current_time(s) + OAUTH_SECONDS,
 		},
@@ -609,7 +563,7 @@ complete_authorization :: proc(s: ^Service, c: Call, i: Callback_Input) -> (r: C
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
 
-	if row.provider != provider_name(p) {
+	if row.provider != PROVIDERS[p].name {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
 
@@ -643,7 +597,7 @@ complete_authorization :: proc(s: ^Service, c: Call, i: Callback_Input) -> (r: C
 		store_context(s, c),
 		{
 			state_hash = hash,
-			provider = provider_name(p),
+			provider = PROVIDERS[p].name,
 			subject = identity.subject,
 			email = identity.email,
 			verified = identity.verified,

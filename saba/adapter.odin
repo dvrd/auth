@@ -125,6 +125,9 @@ Proxy_Range :: struct {
 	address: net.Address,
 	bits:    int,
 }
+// The policy is host-owned and immutable after trusted_proxy_resolver
+// validated it: the resolver keeps the pointer and does not re-validate per
+// request. Build a new resolver after any change.
 Trusted_Proxy_Policy :: struct {
 	ranges:              []Proxy_Range,
 	// Zero selects the hard ceilings below; smaller positive limits are allowed.
@@ -134,18 +137,15 @@ MAX_PROXY_RANGES :: 64
 MAX_FORWARDED_HOPS :: 32
 MAX_FORWARDED_BYTES :: 2048
 
-@(private)
 is_digit :: proc(c: rune) -> bool {
 	return c >= '0' && c <= '9'
 }
 
-@(private)
 is_hex_digit :: proc(c: rune) -> bool {
 	return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // One to three decimal digits with no leading zero: an IPv4 octet or CIDR width.
-@(private)
 short_decimal :: proc(text: string) -> (value: int, ok: bool) {
 	if len(text) == 0 || len(text) > 3 || (len(text) > 1 && text[0] == '0') {
 		return
@@ -163,7 +163,6 @@ short_decimal :: proc(text: string) -> (value: int, ok: bool) {
 
 // Only bare IP literals are accepted: no port, brackets, zone, hostname,
 // abbreviated IPv4, leading-zero IPv4 octets, quoting or obfuscated identifiers.
-@(private)
 ip_literal :: proc(text: string) -> (net.Address, bool) {
 	if len(text) == 0 || len(text) > 45 {
 		return nil, false
@@ -212,7 +211,6 @@ ip_literal :: proc(text: string) -> (net.Address, bool) {
 	return address, true
 }
 
-@(private)
 canonical_address :: proc(address: net.Address) -> net.Address {
 	if v6, ok := address.(net.IP6_Address);
 	   ok && v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff {
@@ -291,7 +289,6 @@ proxy_policy_valid :: proc(policy: ^Trusted_Proxy_Policy) -> bool {
 	return true
 }
 
-@(private)
 proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	switch network in item.address {
 	case net.IP4_Address:
@@ -328,7 +325,6 @@ proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	return true
 }
 
-@(private)
 is_trusted_proxy :: proc(policy: ^Trusted_Proxy_Policy, address: net.Address) -> bool {
 	for item in policy.ranges {
 		if proxy_contains(item, address) {
@@ -339,6 +335,7 @@ is_trusted_proxy :: proc(policy: ^Trusted_Proxy_Policy, address: net.Address) ->
 	return false
 }
 
+// Validates policy once. The returned resolver points at it; see Trusted_Proxy_Policy.
 trusted_proxy_resolver :: proc(policy: ^Trusted_Proxy_Policy) -> (Identity_Resolver, bool) {
 	if !proxy_policy_valid(policy) {
 		return {}, false
@@ -351,10 +348,9 @@ trusted_proxy_resolver :: proc(policy: ^Trusted_Proxy_Policy) -> (Identity_Resol
 // fields as one bounded list, then walk right-to-left across explicitly trusted
 // hops. An untrusted socket peer bypasses headers entirely. Missing XFF falls
 // back to that peer; malformed/oversized XFF from trusted peers fails closed.
-@(private)
 resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []server.Header) -> (net.Address, bool) {
 	policy := cast(^Trusted_Proxy_Policy)data
-	if !proxy_policy_valid(policy) {
+	if policy == nil {
 		return nil, false
 	}
 	selected := canonical_address(peer)
@@ -364,11 +360,13 @@ resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []server
 	if !is_trusted_proxy(policy, selected) {
 		return selected, true
 	}
+	// The policy was validated by trusted_proxy_resolver. The clamp only keeps
+	// the fixed hop array in bounds should a host break the immutability rule.
 	max_hops, max_bytes := policy.max_hops, policy.max_bytes
-	if max_hops == 0 {
+	if max_hops <= 0 || max_hops > MAX_FORWARDED_HOPS {
 		max_hops = MAX_FORWARDED_HOPS
 	}
-	if max_bytes == 0 {
+	if max_bytes <= 0 || max_bytes > MAX_FORWARDED_BYTES {
 		max_bytes = MAX_FORWARDED_BYTES
 	}
 	addresses: [MAX_FORWARDED_HOPS]net.Address

@@ -162,16 +162,60 @@ missing_required_dependencies_fail_before_use_cases :: proc(t: ^testing.T) {
 		clock = {now_unix = test_clock},
 	}
 
+	testing.expect(t, service_init(&s))
 	testing.expect(t, service_valid(&s))
 	invalid := TEST_STORE_OPS
 	invalid.mutate_account = nil
 	s.store.ops = &invalid
+	testing.expect(t, !service_init(&s), "re-init sees the changed store")
 	_, e := create_account(&s, test_call(), {email = "person@example.test", password = "correct long password"})
 	testing.expect_value(t, e.kind, .Missing_Dependency)
 	s.store.ops = &TEST_STORE_OPS
 	s.clock = {}
+	testing.expect(t, !service_init(&s))
 	_, e = create_session(&s, test_call(), {email = "person@example.test", password = "correct long password"})
 	testing.expect_value(t, e.kind, .Missing_Dependency)
+}
+@(test)
+service_that_skips_init_fails_closed :: proc(t: ^testing.T) {
+	config := test_config()
+	s := Service {
+		config = &config,
+		store = {ops = &TEST_STORE_OPS},
+		clock = {now_unix = test_clock},
+	}
+
+	testing.expect(t, !service_valid(&s), "hand-built service is not valid before init")
+	_, e := create_account(&s, test_call(), {email = "person@example.test", password = "correct long password"})
+	testing.expect_value(t, e.kind, .Missing_Dependency)
+	_, failure := admit_request(&s, test_call(), false)
+	testing.expect_value(t, failure.kind, .Missing_Dependency)
+	testing.expect(t, !service_init(nil))
+	testing.expect(t, service_init(&s))
+	_, failure = admit_request(&s, test_call(), false)
+	testing.expect_value(t, failure.kind, .None)
+	copied := s
+	_, failure = admit_request(&copied, test_call(), false)
+	testing.expect_value(t, failure.kind, .None)
+}
+@(test)
+service_init_runs_the_config_check_once :: proc(t: ^testing.T) {
+	config := test_config()
+	s := Service {
+		config = &config,
+		store = {ops = &TEST_STORE_OPS},
+		clock = {now_unix = test_clock},
+	}
+
+	testing.expect(t, service_init(&s))
+	// The verdict is memoised: a host mutation after init is not re-read per
+	// request (the documented contract), and only a new init observes it.
+	config.public_origin = "not a url"
+	_, failure := admit_request(&s, test_call(), false)
+	testing.expect_value(t, failure.kind, .None)
+	testing.expect(t, !service_init(&s))
+	_, failure = admit_request(&s, test_call(), false)
+	testing.expect_value(t, failure.kind, .Missing_Dependency)
 }
 @(test)
 admission_is_bound_to_service_and_upgrades_once :: proc(t: ^testing.T) {
@@ -181,6 +225,7 @@ admission_is_bound_to_service_and_upgrades_once :: proc(t: ^testing.T) {
 		store = {ops = &TEST_STORE_OPS},
 		clock = {now_unix = test_clock},
 	}
+	assert(service_init(&s))
 
 	call := test_call()
 	read, e := admit_request(&s, call, false)

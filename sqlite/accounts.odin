@@ -6,7 +6,6 @@ import db "shared:kakunou"
 // A request that reauthenticated before a concurrent reset/revocation must not
 // regain authority afterward. Re-check its session and password snapshot under
 // the mutation transaction's database lock.
-@(private)
 check_proof :: proc(database: ^db.SQLite_DB, proof: core.Account_Proof, now: i64) -> Outcome {
 	if proof.reauth_until < 0 || (proof.reauth_until > 0 && now > proof.reauth_until) {
 		return {kind = .Not_Found}
@@ -591,7 +590,10 @@ redeem_email_token :: proc(
 			}
 			outcome = revoke_account_credentials(database, row.account_id)
 		} else if purpose == "magic" {
-			session, token, outcome = insert_session(database, row.account_id, now)
+			// The UPDATE above verified the address at now; reuse the row read
+			// earlier instead of reading the account a second time.
+			account.verified_at = now
+			session, token, outcome = insert_account_session(database, account, now)
 		}
 	}
 	if outcome.kind != .Ok {

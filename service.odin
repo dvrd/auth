@@ -136,21 +136,25 @@ header_injection :: proc(value: string) -> bool {
 }
 
 legacy_clock :: proc(_: rawptr) -> i64 {
-	return unix_now()
+	return sqlite.unix_now()
 }
 
 legacy_call :: proc(allocator: mem.Allocator) -> core.Call {
-	return {allocator = allocator, peer_identity = "legacy-helper", now_unix = unix_now(), now_tick = time.tick_now()}
+	return {allocator = allocator, peer_identity = "legacy-helper", now_unix = sqlite.unix_now(), now_tick = time.tick_now()}
 }
 
+// The returned service is already validated; an invalid one rejects every request.
 legacy_service :: proc(database: ^db.SQLite_DB, config: ^Config) -> core.Service {
-	return {
+	service := core.Service {
 		config = config,
 		store = sqlite.store(database),
 		clock = {now_unix = legacy_clock},
 		mail = {data = config.mail_data, send = config.mailer},
 		http = {data = config, exchange = legacy_exchange},
 	}
+	core.service_init(&service)
+
+	return service
 }
 
 // Config.client returns its body in context.temp_allocator; point that at the
@@ -278,13 +282,13 @@ maintenance_worker :: proc(data: rawptr) {
 			mem.dynamic_arena_init(&arena)
 			previous := context.temp_allocator
 			context.temp_allocator = mem.dynamic_arena_allocator(&arena)
-			outcome := cleanup_expired(state.database, unix_now())
+			outcome := sqlite.cleanup_expired(state.database, sqlite.unix_now())
 			if outcome.kind == .Failed {
 				db.log_error(outcome.err, "Could not clean expired auth records")
 			}
 
 			if state.extra_cleanup != nil {
-				if error := state.extra_cleanup(state.database, unix_now()); error.kind != .None {
+				if error := state.extra_cleanup(state.database, sqlite.unix_now()); error.kind != .None {
 					db.log_error(error, "Could not clean expired application invitations")
 				}
 			}

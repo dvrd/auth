@@ -43,6 +43,7 @@ malformed_json_is_charged_before_parsing_and_only_once :: proc(t: ^testing.T) {
 		store = sqlite.store(database),
 		clock = {now_unix = clock},
 	}
+	assert(core.service_init(&service))
 
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
@@ -80,6 +81,7 @@ json_and_form_media_policies_are_preserved :: proc(t: ^testing.T) {
 		store = sqlite.store(database),
 		clock = {now_unix = clock},
 	}
+	assert(core.service_init(&service))
 
 	allocator := context.temp_allocator
 	call := core.Call {
@@ -135,6 +137,7 @@ authorize_validation_distinguishes_missing_parameters_from_unsupported_response 
 				return 0, nil, false
 			}},
 	}
+	assert(core.service_init(&service))
 
 	allocator := context.temp_allocator
 	call := core.Call {

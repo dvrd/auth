@@ -11,8 +11,7 @@ import http "shared:http"
 Config :: core.Config
 Provider :: core.Provider
 Session_Record :: core.Session_Record
-Account_Input :: core.Account_Input
-Session_Input :: core.Session_Input
+Credentials :: core.Credentials
 Link_Input :: core.Link_Input
 Session_View :: core.Session_View
 Token_View :: core.Token_View
@@ -46,7 +45,7 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 		if core.redirect_allowed(cfg, callback) {
 			for provider in Provider {
 				if cfg.providers[provider].client_id != "" {
-					p[n] = core.provider_name(provider)
+					p[n] = core.PROVIDERS[provider].name
 					n += 1
 				}
 			}
@@ -57,7 +56,7 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 			email_enabled:           bool,
 		}{cfg.client_id, callback, p[:n], s.mail.send != nil})
 	case .handle_create_account:
-		input: Account_Input
+		input: Credentials
 		if status := read_json(r, &input); status != .None {
 			return input_failure(r, status)
 		}
@@ -67,7 +66,7 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 		}
 		return json_response(r, .Created, view)
 	case .handle_create_session:
-		input: Session_Input
+		input: Credentials
 		if status := read_json(r, &input); status != .None {
 			return input_failure(r, status)
 		}
@@ -125,7 +124,7 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 		n := 0
 		for provider in Provider {
 			if result.providers[provider] {
-				p[n] = core.provider_name(provider)
+				p[n] = core.PROVIDERS[provider].name
 				n += 1
 			}
 		}

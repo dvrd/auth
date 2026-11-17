@@ -21,12 +21,17 @@ Mail :: struct {
 // contains limiter/cache mutexes: never copy it after use; keep Service stable
 // for one-request admission markers. Mail/HTTP borrow inputs during calls only,
 // outside store transactions. Callback thread-safety belongs to the host.
+// A Service is validated once by service_init after the host finished wiring
+// it. Every use case fails closed (Missing_Dependency) until then, and the
+// config, store operations and HTTP/clock callbacks must not change afterwards:
+// re-run service_init after any change.
 Service :: struct {
 	config: ^Config,
 	store:  Store,
 	mail:   Mail,
 	http:   HTTP_Client,
 	clock:  Clock,
+	_valid: bool,
 }
 Failure_Kind :: enum {
 	None,
@@ -54,7 +59,23 @@ Account_Result :: struct {
 	providers: [Provider]bool,
 }
 MAX_PEER_IDENTITY_BYTES :: 255
+// Runs the full validation (config, store operations, clock, provider/exchange
+// cross-check) and memoises the verdict for admit_request. A false result leaves
+// the service rejecting every request.
+service_init :: proc(s: ^Service) -> bool {
+	if s == nil {
+		return false
+	}
+
+	s._valid = service_check(s)
+
+	return s._valid
+}
+// The memoised verdict of service_init: false for a hand-built Service.
 service_valid :: proc(s: ^Service) -> bool {
+	return s != nil && s._valid
+}
+service_check :: proc(s: ^Service) -> bool {
 	if s == nil ||
 	   s.config == nil ||
 	   config_error(s.config) != "" ||
@@ -210,7 +231,7 @@ proof_for :: proc(s: ^Service, c: Call, token, password: string, reauthenticate:
 		reauth_until = until,
 	}, {}
 }
-create_account :: proc(s: ^Service, c: Call, input: Account_Input) -> (Account_View, Failure) {
+create_account :: proc(s: ^Service, c: Call, input: Credentials) -> (Account_View, Failure) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
 	}
@@ -271,7 +292,7 @@ create_account :: proc(s: ^Service, c: Call, input: Account_Input) -> (Account_V
 
 	return {id = id, user_id = user, email = email, verification_sent = sent}, {}
 }
-create_session :: proc(s: ^Service, c: Call, input: Session_Input) -> (Session_Result, Failure) {
+create_session :: proc(s: ^Service, c: Call, input: Credentials) -> (Session_Result, Failure) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
 	}

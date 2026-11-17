@@ -22,11 +22,11 @@ provider_delay_http :: proc(data: rawptr, input: auth.HTTP_Request, _: mem.Alloc
 			}; return 200, transmute([]u8)string(#load("../core/testdata/apple_jwks.json")), true
 		}
 
-		assert(input.url == auth.token_url(.Apple))
+		assert(input.url == auth.PROVIDERS[.Apple].token_url)
 		return 200, transmute([]u8)string(#load("../core/testdata/apple_token.json")), true
 	}
 
-	if input.url == auth.token_url(.Google) {
+	if input.url == auth.PROVIDERS[.Google].token_url {
 		return 200, transmute([]u8)string(`{"access_token":"offline-fixture"}`), true
 	}
 
@@ -75,6 +75,7 @@ late_provider_work_cannot_create_account_or_code_after_expiry :: proc(t: ^testin
 				clock = {data = &clock, now_unix = provider_delay_clock},
 				http = {data = &clock, exchange = provider_delay_http},
 			}
+			assert(auth.service_init(&s))
 
 			scope := auth.Store_Context {
 				allocator = allocator,
@@ -84,7 +85,7 @@ late_provider_work_cannot_create_account_or_code_after_expiry :: proc(t: ^testin
 			cookie := "fixture-cookie"
 			hash := auth.token_hash(cookie, allocator)
 			assert(
-				s.store.ops.save_transaction(s.store.data, scope, {state_hash = hash, client_state = "client-state", redirect_uri = config.redirect_uris[0], code_challenge = "challenge", provider = auth.provider_name(provider), verifier = "verifier", expires_at = clock.now + 600}).kind ==
+				s.store.ops.save_transaction(s.store.data, scope, {state_hash = hash, client_state = "client-state", redirect_uri = config.redirect_uris[0], code_challenge = "challenge", provider = auth.PROVIDERS[provider].name, verifier = "verifier", expires_at = clock.now + 600}).kind ==
 				.Ok,
 			)
 			call := auth.Call {
@@ -97,7 +98,7 @@ late_provider_work_cannot_create_account_or_code_after_expiry :: proc(t: ^testin
 			result, failure := auth.complete_authorization(
 				&s,
 				call,
-				{provider = auth.provider_name(provider), cookie = cookie, state = cookie, code = "fixture-code"},
+				{provider = auth.PROVIDERS[provider].name, cookie = cookie, state = cookie, code = "fixture-code"},
 			)
 
 			if delayed {

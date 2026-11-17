@@ -7,14 +7,12 @@ import "core:strings"
 import "core:testing"
 import server "shared:saba/core"
 
-@(private)
 fixture_ip :: proc(text: string) -> net.Address {
 	address, ok := ip_literal(text)
 	assert(ok)
 
 	return canonical_address(address)
 }
-@(private)
 fixture_range :: proc(text: string) -> Proxy_Range {
 	item, ok := parse_proxy_range(text)
 	assert(ok)
@@ -234,4 +232,30 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 	)
 	_, ok = resolver.resolve(resolver.data, peer, {{"X-Forwarded-For", long_list}})
 	testing.expect(t, !ok)
+}
+
+@(test)
+resolver_validates_the_policy_at_construction_not_per_request :: proc(t: ^testing.T) {
+	policy := Trusted_Proxy_Policy {
+		ranges = {fixture_range("10.0.0.0/8")},
+	}
+
+	resolver, valid := trusted_proxy_resolver(&policy)
+	assert(valid)
+	_, nil_ok := resolve_trusted_proxy(nil, fixture_ip("10.0.0.9"), nil)
+	testing.expect(t, !nil_ok, "missing policy fails closed")
+
+	// Breaking the immutability rule is the host's bug: it is not re-detected on
+	// each request, but it can never index past the fixed hop array.
+	policy.max_hops = 1000
+	hops := fmt.aprintf("%s192.0.2.1", strings.repeat("10.0.0.1,", 40, context.temp_allocator), allocator = context.temp_allocator)
+	_, ok := resolver.resolve(resolver.data, fixture_ip("10.0.0.9"), {{"X-Forwarded-For", hops}})
+	testing.expect(t, !ok, "hop count stays bounded by the hard ceiling")
+	policy.max_hops = 0
+	policy.ranges = {fixture_range("10.0.0.0/8"), fixture_range("172.16.0.0/12")}
+	address, resolved := resolver.resolve(resolver.data, fixture_ip("10.0.0.9"), {{"X-Forwarded-For", "192.0.2.1"}})
+	testing.expect(t, resolved)
+	testing.expect_value(t, address, fixture_ip("192.0.2.1"))
+	_, valid_again := trusted_proxy_resolver(&policy)
+	testing.expect(t, valid_again)
 }

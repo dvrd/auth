@@ -82,6 +82,7 @@ password_reauthentication_cannot_authorize_after_expensive_work_expires_session 
 		store = {data = database, ops = &ops},
 		clock = scope.clock,
 	}
+	assert(auth.service_init(&service))
 
 	call := auth.Call {
 		allocator = {procedure = password_test_allocator, data = &state},

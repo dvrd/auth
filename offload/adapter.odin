@@ -24,7 +24,6 @@ Adapter :: struct {
 	identity:                     identity.Identity_Resolver,
 	timeout:                      time.Duration,
 }
-@(private)
 Job :: struct {
 	arena:        mem.Dynamic_Arena,
 	allocator:    mem.Allocator,
@@ -82,7 +81,6 @@ handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request
 	return response
 }
 
-@(private)
 select_lane :: proc(config: ^Adapter, route: mapping.Route_ID) -> ^pool.Pool {
 	#partial switch route {
 	case .handle_authorize, .handle_callback, .handle_token, .handle_link, .handle_email_request:
@@ -100,7 +98,6 @@ select_lane :: proc(config: ^Adapter, route: mapping.Route_ID) -> ^pool.Pool {
 	return config.database
 }
 
-@(private)
 new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
 	allocator := rt.heap_allocator()
 	binding: charged.Binding
@@ -133,7 +130,6 @@ new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
 	return job
 }
 
-@(private)
 allocation_failure :: proc(request: ^server.Request) -> server.Response {
 	if budget.same_scope(request.resources, request.resources) {
 		return {status = .Service_Unavailable, close_connection = true}
@@ -142,7 +138,6 @@ allocation_failure :: proc(request: ^server.Request) -> server.Response {
 	return {status = .Internal_Server_Error}
 }
 
-@(private)
 clone_headers :: proc(source: []server.Header, allocator: mem.Allocator) -> ([]server.Header, bool) {
 	headers, error := make([]server.Header, len(source), allocator)
 
@@ -164,7 +159,6 @@ clone_headers :: proc(source: []server.Header, allocator: mem.Allocator) -> ([]s
 	return headers, true
 }
 
-@(private)
 snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	allocator := mem.dynamic_arena_allocator(&job.arena)
 	job.request.allocator = allocator
@@ -196,7 +190,6 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	return true
 }
 
-@(private)
 run :: proc(data: rawptr, ctx: pool.Work_Context) -> bool {
 	job := cast(^Job)data
 	if pool.cancelled(ctx) || server.request_cancelled(job.cancellation) {
@@ -214,7 +207,6 @@ run :: proc(data: rawptr, ctx: pool.Work_Context) -> bool {
 	return true
 }
 
-@(private)
 build :: proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool) {
 	job := cast(^Job)data
 	body, error := make([]u8, len(job.response.body), allocator)
@@ -234,7 +226,6 @@ build :: proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool)
 	return {status = job.response.status, headers = headers, body = body}, true
 }
 
-@(private)
 drop :: proc(data: rawptr) {
 	job := cast(^Job)data
 	allocator, binding := job.allocator, job.binding

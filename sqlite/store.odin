@@ -15,7 +15,6 @@ store :: proc(database: ^db.SQLite_DB) -> core.Store {
 convert_outcome :: proc(o: Outcome) -> core.Store_Outcome {
 	return {kind = o.kind, driver_code = i32(o.err.sqlite_code)}
 }
-@(private)
 STORE_OPS := core.Store_Ops {
 	create_password_account = port_create_password_account,
 	find_account_by_email   = port_find_account_by_email,
@@ -41,12 +40,10 @@ STORE_OPS := core.Store_Ops {
 // Every port fails closed on a missing database, allocator or clock, points
 // context.temp_allocator (which the row decoders allocate from) at the caller's
 // allocator, and returns empty outputs on any failure.
-@(private)
 port_ready :: proc(data: rawptr, scope: core.Store_Context) -> bool {
 	return data != nil && scope.allocator.procedure != nil && scope.clock.now_unix != nil
 }
 
-@(private)
 port_create_password_account :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -73,7 +70,6 @@ port_create_password_account :: proc(
 	return account_id, user_id, convert_outcome(outcome)
 }
 
-@(private)
 port_find_account_by_email :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -94,7 +90,6 @@ port_find_account_by_email :: proc(
 	return account, found, convert_outcome(outcome)
 }
 
-@(private)
 port_find_account_by_id :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -115,7 +110,6 @@ port_find_account_by_id :: proc(
 	return account, found, convert_outcome(outcome)
 }
 
-@(private)
 port_account_providers :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -135,7 +129,6 @@ port_account_providers :: proc(
 	return providers, convert_outcome(outcome)
 }
 
-@(private)
 port_mutate_account :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -151,7 +144,6 @@ port_mutate_account :: proc(
 	)
 }
 
-@(private)
 port_create_session :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -178,7 +170,6 @@ port_create_session :: proc(
 	return session, token, convert_outcome(outcome)
 }
 
-@(private)
 port_find_session :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -199,7 +190,6 @@ port_find_session :: proc(
 	return session, found, convert_outcome(outcome)
 }
 
-@(private)
 port_delete_session :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -212,7 +202,6 @@ port_delete_session :: proc(
 	return convert_outcome(delete_session(cast(^db.SQLite_DB)data, input.id, input.now, input.token_hash, scope.clock))
 }
 
-@(private)
 port_list_sessions :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -232,7 +221,6 @@ port_list_sessions :: proc(
 	return sessions, convert_outcome(outcome)
 }
 
-@(private)
 port_revoke_owned_session :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -247,7 +235,6 @@ port_revoke_owned_session :: proc(
 	)
 }
 
-@(private)
 port_issue_email_token :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -276,7 +263,6 @@ port_issue_email_token :: proc(
 	return token, convert_outcome(outcome)
 }
 
-@(private)
 port_redeem_email_token :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -305,7 +291,6 @@ port_redeem_email_token :: proc(
 	return session, token, convert_outcome(outcome)
 }
 
-@(private)
 port_save_transaction :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -329,7 +314,6 @@ port_save_transaction :: proc(
 	)
 }
 
-@(private)
 port_load_transaction :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -350,7 +334,6 @@ port_load_transaction :: proc(
 	return row, found, convert_outcome(outcome)
 }
 
-@(private)
 port_delete_transaction :: proc(data: rawptr, scope: core.Store_Context, state_hash: string) -> core.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
@@ -360,7 +343,6 @@ port_delete_transaction :: proc(data: rawptr, scope: core.Store_Context, state_h
 	return convert_outcome(delete_transaction(cast(^db.SQLite_DB)data, state_hash))
 }
 
-@(private)
 port_complete_provider_login :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -391,7 +373,6 @@ port_complete_provider_login :: proc(
 	return login, convert_outcome(outcome)
 }
 
-@(private)
 port_redeem_authorization :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -420,7 +401,6 @@ port_redeem_authorization :: proc(
 	return session, token, convert_outcome(outcome)
 }
 
-@(private)
 port_attach_identity :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
@@ -451,7 +431,6 @@ port_attach_identity :: proc(
 	return attached, convert_outcome(outcome)
 }
 
-@(private)
 port_cleanup_expired :: proc(data: rawptr, scope: core.Store_Context, now: i64) -> core.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
@@ -486,10 +465,24 @@ rollback :: proc(database: ^db.SQLite_DB) {
 // Takes the write lock, then reads the clock: a caller that waited for the lock
 // must not act on the timestamp it captured before waiting. Without a clock the
 // caller's time stands. On failure no transaction is left open.
-@(private)
 begin_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: core.Clock) -> (now: i64, outcome: Outcome) {
-	err := db.begin_immediate(database)
+	return begin_with(database, initial_now, clock, db.begin_immediate(database))
+}
 
+// Same clock contract as begin_at, in a plain read transaction: no write lock.
+begin_read_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: core.Clock) -> (now: i64, outcome: Outcome) {
+	return begin_with(database, initial_now, clock, db.begin_read(database))
+}
+
+begin_with :: proc(
+	database: ^db.SQLite_DB,
+	initial_now: i64,
+	clock: core.Clock,
+	err: db.Database_Error,
+) -> (
+	now: i64,
+	outcome: Outcome,
+) {
 	if err.kind != .None {
 		outcome = {
 			kind = .Failed,
@@ -660,7 +653,6 @@ OAUTH_SECONDS :: core.OAUTH_SECONDS
 SESSION_SECONDS :: core.SESSION_SECONDS
 SESSION_IDLE_SECONDS :: core.SESSION_IDLE_SECONDS
 bytes_equal :: core.bytes_equal
-provider_name :: core.provider_name
 random_token :: proc() -> (string, bool) {
 	return core.random_token(context.temp_allocator)
 }

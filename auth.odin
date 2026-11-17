@@ -14,43 +14,16 @@ import sqlite "sqlite"
 Config :: core.Config
 Provider :: core.Provider
 Store_Kind :: core.Store_Kind
-config_error :: core.config_error
 password_ok :: core.password_ok
 
-init_schema :: sqlite.init_schema
-decode_count :: sqlite.decode_count
-unix_now :: sqlite.unix_now
-create_password_account :: sqlite.create_password_account
-create_session :: sqlite.create_session
-find_session :: sqlite.find_session
-delete_session :: sqlite.delete_session
-issue_email_token :: sqlite.issue_email_token
-redeem_email_token :: sqlite.redeem_email_token
-cleanup_expired :: sqlite.cleanup_expired
-
-// These helpers borrow context.temp_allocator for their results.
-normalize_email :: proc(value: string) -> (string, bool) {
-	return core.normalize_email(value, context.temp_allocator)
-}
-
-token_hash :: proc(token: string) -> string {
-	return core.token_hash(token, context.temp_allocator)
-}
-
+// These helpers borrow context.temp_allocator for their results. Other
+// helpers are used through auth/core and auth/sqlite directly.
 code_challenge :: proc(verifier: string) -> string {
 	return core.code_challenge(verifier, context.temp_allocator)
 }
 
 base64_url_decode :: proc(value: string) -> ([]byte, bool) {
 	return core.base64_url_decode(value, context.temp_allocator)
-}
-
-hash_password :: proc(password: string) -> (string, bool) {
-	return core.hash_password(password, context.temp_allocator)
-}
-
-check_password :: proc(password, encoded: string) -> bool {
-	return core.check_password(password, encoded, context.temp_allocator)
 }
 
 PROVIDER_ENV :: [Provider]string {
