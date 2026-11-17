@@ -8,7 +8,7 @@ insert_identity :: proc(
 	account_id: i64,
 	provider, subject, email: string,
 ) -> Outcome {
-	provider_value, subject_value, bind := two_text_values(provider, subject)
+	provider_value, subject_value, bind := two_text(provider, subject)
 	if bind.kind != .Ok do return bind
 	email_value: db.SQLite_Value = cstring(nil)
 	if email != "" {
@@ -88,7 +88,7 @@ find_identity :: proc(
 	found: bool,
 	outcome: Outcome,
 ) {
-	provider_value, subject_value, bind := two_text_values(provider, subject)
+	provider_value, subject_value, bind := two_text(provider, subject)
 	if bind.kind != .Ok {
 		outcome = bind
 		return
@@ -272,55 +272,20 @@ complete_provider_login :: proc(
 	verified: bool,
 	client_id: string,
 	cookie_hash: string,
-	now: i64,
-) -> (
-	result: Login_Result,
-	outcome: Outcome,
-) {
-	return complete_provider_login_with_clock(
-		database,
-		state_hash,
-		provider,
-		subject,
-		email,
-		verified,
-		client_id,
-		cookie_hash,
-		now,
-		{},
-	)
-}
-
-@(private)
-complete_provider_login_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	state_hash, provider, subject, email: string,
-	verified: bool,
-	client_id: string,
-	cookie_hash: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	result: Login_Result,
 	outcome: Outcome,
 ) {
-
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
+	committed := false
+	defer if !committed do rollback(database)
 
 	hash, bind := one_text(state_hash)
 	if bind.kind != .Ok {
-		rollback(database)
 		outcome = bind
 		return
 	}
@@ -334,20 +299,13 @@ complete_provider_login_with_clock :: proc(
 		&row,
 		decode_transaction,
 	)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if !found || row.expires_at <= now || row.provider != provider {
-		rollback(database)
 		result.kind = .Missing
 		return
 	}
 	outcome = write_row(database, "DELETE FROM oauth_transactions WHERE id = ?;", {row.id})
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 
 	result.redirect_uri = row.redirect_uri
 	result.client_state = row.client_state
@@ -358,7 +316,6 @@ complete_provider_login_with_clock :: proc(
 		subject,
 	)
 	if identity_outcome.kind != .Ok {
-		rollback(database)
 		outcome = identity_outcome
 		return
 	}
@@ -366,7 +323,6 @@ complete_provider_login_with_clock :: proc(
 		if verified && email != "" {
 			email_text, bind_error := one_text(email)
 			if bind_error.kind != .Ok {
-				rollback(database)
 				outcome = bind_error
 				return
 			}
@@ -375,10 +331,7 @@ complete_provider_login_with_clock :: proc(
 				"UPDATE accounts SET email_verified_at=? WHERE id=? AND email=?;",
 				{now, identity_account, email_text},
 			)
-			if outcome.kind != .Ok {
-				rollback(database)
-				return
-			}
+			if outcome.kind != .Ok do return
 		}
 		result.code, outcome = insert_code(
 			database,
@@ -388,11 +341,9 @@ complete_provider_login_with_clock :: proc(
 			identity_account,
 			now,
 		)
-		if outcome.kind != .Ok {
-			rollback(database)
-			return
-		}
+		if outcome.kind != .Ok do return
 		outcome = commit(database)
+		committed = true
 		result.kind = .Code
 		result.account_id = identity_account
 		result.user_id = identity_user
@@ -405,10 +356,7 @@ complete_provider_login_with_clock :: proc(
 		existing: Account_Row
 		email_found: bool
 		email_found, outcome = fetch_account_email(database, stored_email, &existing)
-		if outcome.kind != .Ok {
-			rollback(database)
-			return
-		}
+		if outcome.kind != .Ok do return
 		if email_found {
 			outcome = insert_pending(
 				database,
@@ -419,11 +367,9 @@ complete_provider_login_with_clock :: proc(
 				row.client_state,
 				now,
 			)
-			if outcome.kind != .Ok {
-				rollback(database)
-				return
-			}
+			if outcome.kind != .Ok do return
 			outcome = commit(database)
+			committed = true
 			result.kind = .Email_Exists
 			result.account_id = existing.id
 			result.user_id = existing.user_id
@@ -433,31 +379,19 @@ complete_provider_login_with_clock :: proc(
 
 	user_id: i64
 	user_id, outcome = insert_user(database, now)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	account_id: i64
 	account_id, outcome = insert_account(database, user_id, stored_email, "", now)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	outcome = insert_identity(database, account_id, provider, subject, stored_email)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if stored_email != "" {
 		outcome = write_row(
 			database,
 			"UPDATE accounts SET email_verified_at=? WHERE id=?;",
 			{now, account_id},
 		)
-		if outcome.kind != .Ok {
-			rollback(database)
-			return
-		}
+		if outcome.kind != .Ok do return
 	}
 	result.code, outcome = insert_code(
 		database,
@@ -467,11 +401,9 @@ complete_provider_login_with_clock :: proc(
 		account_id,
 		now,
 	)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	outcome = commit(database)
+	committed = true
 	result.kind = .Code
 	result.account_id = account_id
 	result.user_id = user_id
@@ -481,50 +413,21 @@ complete_provider_login_with_clock :: proc(
 redeem_authorization :: proc(
 	database: ^db.SQLite_DB,
 	code_hash, client_id, redirect_uri, challenge: string,
-	now: i64,
-) -> (
-	session: Session_Record,
-	token: string,
-	outcome: Outcome,
-) {
-	return redeem_authorization_with_clock(
-		database,
-		code_hash,
-		client_id,
-		redirect_uri,
-		challenge,
-		now,
-		{},
-	)
-}
-
-@(private)
-redeem_authorization_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	code_hash, client_id, redirect_uri, challenge: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	session: Session_Record,
 	token: string,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
+	committed := false
+	defer if !committed do rollback(database)
 
 	hash, bind := one_text(code_hash)
 	if bind.kind != .Ok {
-		rollback(database)
 		outcome = bind
 		return
 	}
@@ -537,12 +440,8 @@ redeem_authorization_with_clock :: proc(
 		&code,
 		decode_code,
 	)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if !found {
-		rollback(database)
 		outcome = {
 			kind = .Not_Found,
 		}
@@ -555,12 +454,10 @@ redeem_authorization_with_clock :: proc(
 		code.redirect_uri == redirect_uri &&
 		bytes_equal(code.code_challenge, challenge)
 	outcome = write_row(database, "DELETE FROM authorization_codes WHERE id = ?;", {code.id})
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if !matches {
 		outcome = commit(database)
+		committed = true
 		if outcome.kind == .Ok do outcome = {
 			kind = .Not_Found,
 		}
@@ -568,11 +465,9 @@ redeem_authorization_with_clock :: proc(
 	}
 
 	session, token, outcome = insert_session(database, code.account_id, now)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	outcome = commit(database)
+	committed = true
 	return
 }
 
@@ -580,56 +475,22 @@ attach_identity :: proc(
 	database: ^db.SQLite_DB,
 	account_id: i64,
 	provider, subject, state_hash, cookie_hash: string,
-	now: i64,
-	open_session: bool,
-	proof: Account_Proof,
-) -> (
-	result: Attach_Result,
-	outcome: Outcome,
-) {
-	return attach_identity_with_clock(
-		database,
-		account_id,
-		provider,
-		subject,
-		state_hash,
-		cookie_hash,
-		now,
-		open_session,
-		legacy_proof(proof),
-		{},
-	)
-}
-
-@(private)
-attach_identity_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	account_id: i64,
-	provider, subject, state_hash, cookie_hash: string,
 	initial_now: i64,
 	open_session: bool,
 	proof: core.Account_Proof,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	result: Attach_Result,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
+	committed := false
+	defer if !committed do rollback(database)
 
 	state, cookie, bind := two_text(state_hash, cookie_hash)
 	if bind.kind != .Ok {
-		rollback(database)
 		outcome = bind
 		return
 	}
@@ -642,12 +503,8 @@ attach_identity_with_clock :: proc(
 		&pending,
 		decode_pending,
 	)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if !found || pending.expires_at <= now {
-		rollback(database)
 		outcome = {
 			kind = .Not_Found,
 		}
@@ -663,12 +520,8 @@ attach_identity_with_clock :: proc(
 		&account,
 		decode_account,
 	)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if !account_found {
-		rollback(database)
 		outcome = {
 			kind = .Not_Found,
 		}
@@ -679,16 +532,14 @@ attach_identity_with_clock :: proc(
 		if proof.account_id != account_id ||
 		   proof.password_hash == "" ||
 		   !bytes_equal(proof.password_hash, account.password_hash) {
-			rollback(database)
 			outcome = {
 				kind = .Not_Found,
 			}
 			return
 		}
 	} else {
-		outcome = check_service_proof(database, proof, now)
+		outcome = check_proof(database, proof, now)
 		if outcome.kind != .Ok || proof.account_id != account_id {
-			rollback(database)
 			if outcome.kind == .Ok do outcome = {
 				kind = .Not_Found,
 			}
@@ -699,7 +550,6 @@ attach_identity_with_clock :: proc(
 	// Empty provider or subject means "use the pending row". A non-empty value must match it.
 	if (provider != "" && provider != pending.provider) ||
 	   (subject != "" && subject != pending.subject) {
-		rollback(database)
 		outcome = {
 			kind = .Not_Found,
 		}
@@ -714,12 +564,10 @@ attach_identity_with_clock :: proc(
 		stored_subject,
 	)
 	if identity_outcome.kind != .Ok {
-		rollback(database)
 		outcome = identity_outcome
 		return
 	}
 	if identity_found && existing_account != account_id {
-		rollback(database)
 		outcome = {
 			kind = .Conflict,
 		}
@@ -728,7 +576,6 @@ attach_identity_with_clock :: proc(
 	if !identity_found {
 		outcome = insert_identity(database, account_id, stored_provider, stored_subject, "")
 		if outcome.kind != .Ok {
-			rollback(database)
 			if constraint_text(outcome, "identities.provider") do outcome = {
 				kind = .Conflict,
 			}
@@ -740,21 +587,16 @@ attach_identity_with_clock :: proc(
 		"DELETE FROM pending_links WHERE state_hash = ? AND cookie_hash = ?;",
 		{state, cookie},
 	)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if open_session {
 		result.session, result.token, outcome = insert_session(database, account_id, now)
-		if outcome.kind != .Ok {
-			rollback(database)
-			return
-		}
+		if outcome.kind != .Ok do return
 		result.created_session = true
 	}
 	result.provider = stored_provider
 	result.user_id = account.user_id
 	result.email = account.email
 	outcome = commit(database)
+	committed = true
 	return
 }

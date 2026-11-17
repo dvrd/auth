@@ -6,36 +6,18 @@ import db "shared:kakunou"
 
 revoke_owned_session :: proc(
 	database: ^db.SQLite_DB,
-	proof: Account_Proof,
-	id, now: i64,
-) -> (
-	outcome: Outcome,
-) {return revoke_owned_session_with_clock(database, legacy_proof(proof), id, now, {})}
-
-@(private)
-revoke_owned_session_with_clock :: proc(
-	database: ^db.SQLite_DB,
 	proof: core.Account_Proof,
 	id, initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
 	committed := false
 	defer if !committed do rollback(database)
-	outcome = check_service_proof(database, proof, now)
+	outcome = check_proof(database, proof, now)
 	if outcome.kind != .Ok do return
 	count: i64
 	_, outcome = fetch(
@@ -79,41 +61,22 @@ decode_active_session :: proc(
 
 create_session :: proc(
 	database: ^db.SQLite_DB,
-	account_id, now: i64,
-	password_snapshot := "",
-) -> (
-	session: Session_Record,
-	token: string,
-	outcome: Outcome,
-) {return create_session_with_clock(database, account_id, now, password_snapshot, {})}
-
-@(private)
-create_session_with_clock :: proc(
-	database: ^db.SQLite_DB,
 	account_id, initial_now: i64,
 	password_snapshot := "",
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	session: Session_Record,
 	token: string,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
+	committed := false
+	defer if !committed do rollback(database)
 	if password_snapshot != "" {
 		account, found, read := find_account_by_id(database, account_id)
 		if read.kind != .Ok || !found || !bytes_equal(account.password_hash, password_snapshot) {
-			rollback(database)
 			outcome = read
 			if read.kind == .Ok do outcome = {
 				kind = .Not_Found,
@@ -122,64 +85,39 @@ create_session_with_clock :: proc(
 		}
 	}
 	session, token, outcome = insert_session(database, account_id, now)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	outcome = commit(database)
+	committed = true
 	return
 }
 
 find_session :: proc(
 	database: ^db.SQLite_DB,
 	token_hash: string,
-	now: i64,
-) -> (
-	session: Session_Record,
-	found: bool,
-	outcome: Outcome,
-) {return find_session_with_clock(database, token_hash, now, {})}
-
-@(private)
-find_session_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	token_hash: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	session: Session_Record,
 	found: bool,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
+	committed := false
+	defer if !committed do rollback(database)
 	found, outcome = fetch_session(database, token_hash, &session)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if !found {
 		outcome = commit(database)
+		committed = true
 		return
 	}
 	if session.expires_at <= now || session.last_seen_at + SESSION_IDLE_SECONDS <= now {
 		outcome = write_row(database, "DELETE FROM sessions WHERE id = ?;", {session.id})
 		found = false
 		session = {}
-		if outcome.kind != .Ok {
-			rollback(database)
-			return
-		}
+		if outcome.kind != .Ok do return
 	}
 	if found && now - session.last_seen_at >= 60 {
 		outcome = write_row(
@@ -187,56 +125,37 @@ find_session_with_clock :: proc(
 			"UPDATE sessions SET last_seen_at=? WHERE id=?;",
 			{now, session.id},
 		)
-		if outcome.kind != .Ok {
-			rollback(database)
-			return
-		}
+		if outcome.kind != .Ok do return
 		session.last_seen_at = now
 	}
 	outcome = commit(database)
+	committed = true
 	return
 }
 
-delete_session :: proc(database: ^db.SQLite_DB, id, now: i64, token_hash: string) -> Outcome {
-	return delete_session_with_clock(database, id, now, token_hash, {})
-}
-
-@(private)
-delete_session_with_clock :: proc(
+delete_session :: proc(
 	database: ^db.SQLite_DB,
 	id, initial_now: i64,
 	token_hash: string,
-	clock: core.Clock,
-) -> Outcome {
-	outcome := begin(database)
-	if outcome.kind != .Ok do return outcome
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return outcome
-		}
-	}
+	clock := core.Clock{},
+) -> (
+	outcome: Outcome,
+) {
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
+	if outcome.kind != .Ok do return
+	committed := false
+	defer if !committed do rollback(database)
 	session: Session_Record
 	found: bool
 	found, outcome = fetch_session(database, token_hash, &session)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return outcome
-	}
-	if !found || session.id != id || session.expires_at <= now {
-		rollback(database)
-		return {kind = .Not_Found}
-	}
+	if outcome.kind != .Ok do return
+	if !found || session.id != id || session.expires_at <= now do return {kind = .Not_Found}
 	outcome = write_row(database, "DELETE FROM sessions WHERE id = ?;", {id})
-	if outcome.kind != .Ok {
-		rollback(database)
-		return outcome
-	}
-	return commit(database)
+	if outcome.kind != .Ok do return
+	outcome = commit(database)
+	committed = true
+	return
 }
 
 insert_session :: proc(

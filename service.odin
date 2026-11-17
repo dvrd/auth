@@ -1,23 +1,23 @@
 package auth
 
-import "core:crypto/x509"
+import "base:runtime"
 import tls_api "core:crypto/tls"
-import "core:strings"
-import "core:time"
-import http "shared:http"
-import surf "shared:surf"
-import core "core"
+import "core:crypto/x509"
 import "core:fmt"
+import "core:log"
 import "core:mem"
 import "core:net"
-import mapping "http"
-import db "shared:kakunou"
-import server "shared:saba"
-import sqlite "sqlite"
-import "base:runtime"
-import "core:log"
+import "core:strings"
 import "core:sync"
 import "core:thread"
+import "core:time"
+import core "core"
+import mapping "http"
+import http "shared:http"
+import db "shared:kakunou"
+import server "shared:saba"
+import surf "shared:surf"
+import sqlite "sqlite"
 
 HTTPS_BODY_LIMIT :: 64 * 1024
 HTTPS_HEADER_LIMIT :: 8 * 1024
@@ -111,22 +111,22 @@ https_exchange :: proc(
 }
 
 header_injection :: proc(value: string) -> bool {
-	return(
-		strings.contains_rune(value, '\r') ||
-		strings.contains_rune(value, '\n') ||
-		strings.contains_rune(value, 0) \
-	)
+	return strings.index_any(value, "\r\n\x00") >= 0
 }
 
-legacy_clock :: proc(_: rawptr) -> i64 {return time.to_unix_seconds(time.now())}
+legacy_clock :: proc(_: rawptr) -> i64 {
+	return unix_now()
+}
+
 legacy_call :: proc(allocator: mem.Allocator) -> core.Call {
 	return {
 		allocator = allocator,
 		peer_identity = "legacy-helper",
-		now_unix = legacy_clock(nil),
+		now_unix = unix_now(),
 		now_tick = time.tick_now(),
 	}
 }
+
 legacy_service :: proc(database: ^db.SQLite_DB, config: ^Config) -> core.Service {
 	return {
 		config = config,
@@ -136,6 +136,9 @@ legacy_service :: proc(database: ^db.SQLite_DB, config: ^Config) -> core.Service
 		http = {data = config, exchange = legacy_exchange},
 	}
 }
+
+// Config.client returns its body in context.temp_allocator; point that at the
+// request allocator the core service asked for.
 legacy_exchange :: proc(
 	data: rawptr,
 	input: core.HTTP_Request,
@@ -145,11 +148,9 @@ legacy_exchange :: proc(
 	[]byte,
 	bool,
 ) {
-	config := cast(^Config)data; if config == nil || config.client == nil {
-		return 0, nil, false
-	}
-	previous := context.temp_allocator; context.temp_allocator = allocator
-	defer context.temp_allocator = previous
+	config := cast(^Config)data
+	if config == nil || config.client == nil do return 0, nil, false
+	context.temp_allocator = allocator
 	return config.client(
 		config.client_data,
 		input.method,
@@ -160,6 +161,7 @@ legacy_exchange :: proc(
 		input.body,
 	)
 }
+
 legacy_handle :: proc(
 	conn: ^server.Connection,
 	request: ^server.Request,
@@ -168,10 +170,11 @@ legacy_handle :: proc(
 	if conn == nil || request == nil || config == nil || conn.database == nil {
 		return {status = .Internal_Server_Error}
 	}
-	peer, error := net.peer_endpoint(conn.socket); if error != .None {
-		return {status = .Internal_Server_Error}
-	}
-	buffer: [128]u8; call := legacy_call(request.allocator)
+	// Forwarded headers are ignored: only the socket peer is trusted.
+	peer, error := net.peer_endpoint(conn.socket)
+	if error != .None do return {status = .Internal_Server_Error}
+	buffer: [128]u8
+	call := legacy_call(request.allocator)
 	call.peer_identity = fmt.bprintf(buffer[:], "%v", peer.address)
 	service := legacy_service(conn.database, config)
 	mapped := mapping.Request {
@@ -184,10 +187,33 @@ legacy_handle :: proc(
 		has_content_length = request.has_content_length || request.chunked,
 	}
 	response := mapping.handle(&service, call, &mapped)
-	if mapped.route.pattern != "" {
-		request.route = mapped.route.pattern
-	}
+	if mapped.route.pattern != "" do request.route = mapped.route.pattern
 	return {status = response.status, headers = response.headers, body = response.body}
+}
+
+// Matching publishes the route's path parameters on the request.
+handles :: proc(request: ^server.Request) -> bool {
+	if request == nil do return false
+	for route in mapping.ROUTES {
+		if server.match_route(request, route.method, route.pattern) do return true
+	}
+	return false
+}
+
+// Config comes from context.user_ptr. Responses that carry no cache policy,
+// including bare failures, are marked uncacheable.
+handle :: proc(conn: ^server.Connection, request: ^server.Request) -> server.Response {
+	response := legacy_handle(conn, request, cast(^Config)context.user_ptr)
+	if request == nil do return response
+	for header in response.headers {
+		if strings.equal_fold(header.name, "Cache-Control") do return response
+	}
+	headers := make([]server.Header, len(response.headers) + 2, request.allocator)
+	copy(headers, response.headers)
+	headers[len(response.headers)] = {"Cache-Control", "no-store"}
+	headers[len(response.headers) + 1] = {"Pragma", "no-cache"}
+	response.headers = headers
+	return response
 }
 
 Maintenance :: struct {

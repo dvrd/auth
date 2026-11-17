@@ -35,6 +35,15 @@ STORE_OPS := core.Store_Ops {
 	attach_identity         = port_attach_identity,
 	cleanup_expired         = port_cleanup_expired,
 }
+
+// Every port fails closed on a missing database, allocator or clock, points
+// context.temp_allocator (which the row decoders allocate from) at the caller's
+// allocator, and returns empty outputs on any failure.
+@(private)
+port_ready :: proc(data: rawptr, scope: core.Store_Context) -> bool {
+	return data != nil && scope.allocator.procedure != nil && scope.clock.now_unix != nil
+}
+
 @(private)
 port_create_password_account :: proc(
 	data: rawptr,
@@ -45,112 +54,90 @@ port_create_password_account :: proc(
 	i64,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return 0, 0, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := create_password_account_with_clock(
+	if !port_ready(data, scope) do return 0, 0, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	account_id, user_id, outcome := create_password_account(
 		cast(^db.SQLite_DB)data,
 		input.email,
 		input.password_hash,
 		input.now,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return 0, 0, convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if outcome.kind != .Ok do return 0, 0, convert_outcome(outcome)
+	return account_id, user_id, convert_outcome(outcome)
 }
+
 @(private)
 port_find_account_by_email :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
-	input: string,
+	email: string,
 ) -> (
 	core.Account_Row,
 	bool,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, false, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := find_account_by_email(cast(^db.SQLite_DB)data, input)
-	if outcome.kind != .Ok {
-		return {}, false, convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if !port_ready(data, scope) do return {}, false, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	account, found, outcome := find_account_by_email(cast(^db.SQLite_DB)data, email)
+	if outcome.kind != .Ok do return {}, false, convert_outcome(outcome)
+	return account, found, convert_outcome(outcome)
 }
+
 @(private)
 port_find_account_by_id :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
-	input: i64,
+	id: i64,
 ) -> (
 	core.Account_Row,
 	bool,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, false, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := find_account_by_id(cast(^db.SQLite_DB)data, input)
-	if outcome.kind != .Ok {
-		return {}, false, convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if !port_ready(data, scope) do return {}, false, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	account, found, outcome := find_account_by_id(cast(^db.SQLite_DB)data, id)
+	if outcome.kind != .Ok do return {}, false, convert_outcome(outcome)
+	return account, found, convert_outcome(outcome)
 }
+
 @(private)
 port_account_providers :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
-	input: i64,
+	id: i64,
 ) -> (
 	[core.Provider]bool,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, outcome := account_providers(cast(^db.SQLite_DB)data, input)
-	if outcome.kind != .Ok {
-		return {}, convert_outcome(outcome)
-	}
-	return v0, convert_outcome(outcome)
+	if !port_ready(data, scope) do return {}, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	providers, outcome := account_providers(cast(^db.SQLite_DB)data, id)
+	if outcome.kind != .Ok do return {}, convert_outcome(outcome)
+	return providers, convert_outcome(outcome)
 }
+
 @(private)
 port_mutate_account :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
 	input: core.Mutate_Account_Input,
 ) -> core.Store_Outcome {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {kind = .Failed}
-	}
-	if core.account_action_text(input.action) == "" {
-		return {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	outcome := mutate_account_with_clock(
-		cast(^db.SQLite_DB)data,
-		input.proof,
-		core.account_action_text(input.action),
-		input.value,
-		input.now,
-		scope.clock,
+	action := core.account_action_text(input.action)
+	if !port_ready(data, scope) || action == "" do return {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	return convert_outcome(
+		mutate_account(
+			cast(^db.SQLite_DB)data,
+			input.proof,
+			action,
+			input.value,
+			input.now,
+			scope.clock,
+		),
 	)
-	if outcome.kind != .Ok {
-		return convert_outcome(outcome)
-	}
-	return convert_outcome(outcome)
 }
+
 @(private)
 port_create_session :: proc(
 	data: rawptr,
@@ -161,23 +148,19 @@ port_create_session :: proc(
 	string,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, "", {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := create_session_with_clock(
+	if !port_ready(data, scope) do return {}, "", {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	session, token, outcome := create_session(
 		cast(^db.SQLite_DB)data,
 		input.account_id,
 		input.now,
 		input.password_snapshot,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return {}, "", convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if outcome.kind != .Ok do return {}, "", convert_outcome(outcome)
+	return session, token, convert_outcome(outcome)
 }
+
 @(private)
 port_find_session :: proc(
 	data: rawptr,
@@ -188,45 +171,37 @@ port_find_session :: proc(
 	bool,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, false, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := find_session_with_clock(
+	if !port_ready(data, scope) do return {}, false, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	session, found, outcome := find_session(
 		cast(^db.SQLite_DB)data,
 		input.token_hash,
 		input.now,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return {}, false, convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if outcome.kind != .Ok do return {}, false, convert_outcome(outcome)
+	return session, found, convert_outcome(outcome)
 }
+
 @(private)
 port_delete_session :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
 	input: core.Delete_Session_Input,
 ) -> core.Store_Outcome {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	outcome := delete_session_with_clock(
-		cast(^db.SQLite_DB)data,
-		input.id,
-		input.now,
-		input.token_hash,
-		scope.clock,
+	if !port_ready(data, scope) do return {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	return convert_outcome(
+		delete_session(
+			cast(^db.SQLite_DB)data,
+			input.id,
+			input.now,
+			input.token_hash,
+			scope.clock,
+		),
 	)
-	if outcome.kind != .Ok {
-		return convert_outcome(outcome)
-	}
-	return convert_outcome(outcome)
 }
+
 @(private)
 port_list_sessions :: proc(
 	data: rawptr,
@@ -236,40 +211,32 @@ port_list_sessions :: proc(
 	[]core.Active_Session,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return nil, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, outcome := list_sessions(cast(^db.SQLite_DB)data, input)
-	if outcome.kind != .Ok {
-		return nil, convert_outcome(outcome)
-	}
-	return v0, convert_outcome(outcome)
+	if !port_ready(data, scope) do return nil, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	sessions, outcome := list_sessions(cast(^db.SQLite_DB)data, input)
+	if outcome.kind != .Ok do return nil, convert_outcome(outcome)
+	return sessions, convert_outcome(outcome)
 }
+
 @(private)
 port_revoke_owned_session :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
 	input: core.Revoke_Session_Input,
 ) -> core.Store_Outcome {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	outcome := revoke_owned_session_with_clock(
-		cast(^db.SQLite_DB)data,
-		input.proof,
-		input.id,
-		input.now,
-		scope.clock,
+	if !port_ready(data, scope) do return {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	return convert_outcome(
+		revoke_owned_session(
+			cast(^db.SQLite_DB)data,
+			input.proof,
+			input.id,
+			input.now,
+			scope.clock,
+		),
 	)
-	if outcome.kind != .Ok {
-		return convert_outcome(outcome)
-	}
-	return convert_outcome(outcome)
 }
+
 @(private)
 port_issue_email_token :: proc(
 	data: rawptr,
@@ -279,28 +246,22 @@ port_issue_email_token :: proc(
 	string,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return "", {kind = .Failed}
-	}
-	if core.token_purpose_text(input.purpose) == "" {
-		return "", {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, outcome := issue_email_token_with_clock(
+	purpose := core.token_purpose_text(input.purpose)
+	if !port_ready(data, scope) || purpose == "" do return "", {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	token, outcome := issue_email_token(
 		cast(^db.SQLite_DB)data,
 		input.account_id,
 		input.email,
-		core.token_purpose_text(input.purpose),
+		purpose,
 		input.now,
 		input.proof,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return "", convert_outcome(outcome)
-	}
-	return v0, convert_outcome(outcome)
+	if outcome.kind != .Ok do return "", convert_outcome(outcome)
+	return token, convert_outcome(outcome)
 }
+
 @(private)
 port_redeem_email_token :: proc(
 	data: rawptr,
@@ -311,91 +272,71 @@ port_redeem_email_token :: proc(
 	string,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, "", {kind = .Failed}
-	}
-	if core.token_purpose_text(input.purpose) == "" {
-		return {}, "", {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := redeem_email_token_with_clock(
+	purpose := core.token_purpose_text(input.purpose)
+	if !port_ready(data, scope) || purpose == "" do return {}, "", {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	session, token, outcome := redeem_email_token(
 		cast(^db.SQLite_DB)data,
 		input.raw,
-		core.token_purpose_text(input.purpose),
+		purpose,
 		input.password_hash,
 		input.now,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return {}, "", convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if outcome.kind != .Ok do return {}, "", convert_outcome(outcome)
+	return session, token, convert_outcome(outcome)
 }
+
 @(private)
 port_save_transaction :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
 	input: core.Save_Transaction_Input,
 ) -> core.Store_Outcome {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	outcome := save_transaction(
-		cast(^db.SQLite_DB)data,
-		input.state_hash,
-		input.client_state,
-		input.redirect_uri,
-		input.code_challenge,
-		input.provider,
-		input.verifier,
-		input.expires_at,
+	if !port_ready(data, scope) do return {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	return convert_outcome(
+		save_transaction(
+			cast(^db.SQLite_DB)data,
+			input.state_hash,
+			input.client_state,
+			input.redirect_uri,
+			input.code_challenge,
+			input.provider,
+			input.verifier,
+			input.expires_at,
+		),
 	)
-	if outcome.kind != .Ok {
-		return convert_outcome(outcome)
-	}
-	return convert_outcome(outcome)
 }
+
 @(private)
 port_load_transaction :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
-	input: string,
+	state_hash: string,
 ) -> (
 	core.Transaction_Row,
 	bool,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, false, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := load_transaction(cast(^db.SQLite_DB)data, input)
-	if outcome.kind != .Ok {
-		return {}, false, convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if !port_ready(data, scope) do return {}, false, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	row, found, outcome := load_transaction(cast(^db.SQLite_DB)data, state_hash)
+	if outcome.kind != .Ok do return {}, false, convert_outcome(outcome)
+	return row, found, convert_outcome(outcome)
 }
+
 @(private)
 port_delete_transaction :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
-	input: string,
+	state_hash: string,
 ) -> core.Store_Outcome {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	outcome := delete_transaction(cast(^db.SQLite_DB)data, input)
-	if outcome.kind != .Ok {
-		return convert_outcome(outcome)
-	}
-	return convert_outcome(outcome)
+	if !port_ready(data, scope) do return {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	return convert_outcome(delete_transaction(cast(^db.SQLite_DB)data, state_hash))
 }
+
 @(private)
 port_complete_provider_login :: proc(
 	data: rawptr,
@@ -405,12 +346,9 @@ port_complete_provider_login :: proc(
 	core.Login_Result,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, outcome := complete_provider_login_with_clock(
+	if !port_ready(data, scope) do return {}, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	login, outcome := complete_provider_login(
 		cast(^db.SQLite_DB)data,
 		input.state_hash,
 		input.provider,
@@ -422,11 +360,10 @@ port_complete_provider_login :: proc(
 		input.now,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return {}, convert_outcome(outcome)
-	}
-	return v0, convert_outcome(outcome)
+	if outcome.kind != .Ok do return {}, convert_outcome(outcome)
+	return login, convert_outcome(outcome)
 }
+
 @(private)
 port_redeem_authorization :: proc(
 	data: rawptr,
@@ -437,12 +374,9 @@ port_redeem_authorization :: proc(
 	string,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, "", {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, v1, outcome := redeem_authorization_with_clock(
+	if !port_ready(data, scope) do return {}, "", {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	session, token, outcome := redeem_authorization(
 		cast(^db.SQLite_DB)data,
 		input.code_hash,
 		input.client_id,
@@ -451,11 +385,10 @@ port_redeem_authorization :: proc(
 		input.now,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return {}, "", convert_outcome(outcome)
-	}
-	return v0, v1, convert_outcome(outcome)
+	if outcome.kind != .Ok do return {}, "", convert_outcome(outcome)
+	return session, token, convert_outcome(outcome)
 }
+
 @(private)
 port_attach_identity :: proc(
 	data: rawptr,
@@ -465,12 +398,9 @@ port_attach_identity :: proc(
 	core.Attach_Result,
 	core.Store_Outcome,
 ) {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {}, {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	v0, outcome := attach_identity_with_clock(
+	if !port_ready(data, scope) do return {}, {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	attached, outcome := attach_identity(
 		cast(^db.SQLite_DB)data,
 		input.account_id,
 		input.provider,
@@ -482,27 +412,19 @@ port_attach_identity :: proc(
 		input.proof,
 		scope.clock,
 	)
-	if outcome.kind != .Ok {
-		return {}, convert_outcome(outcome)
-	}
-	return v0, convert_outcome(outcome)
+	if outcome.kind != .Ok do return {}, convert_outcome(outcome)
+	return attached, convert_outcome(outcome)
 }
+
 @(private)
 port_cleanup_expired :: proc(
 	data: rawptr,
 	scope: core.Store_Context,
-	input: i64,
+	now: i64,
 ) -> core.Store_Outcome {
-	if data == nil || scope.allocator.procedure == nil || scope.clock.now_unix == nil {
-		return {kind = .Failed}
-	}
-	previous := context.temp_allocator; context.temp_allocator = scope.allocator
-	defer context.temp_allocator = previous
-	outcome := cleanup_expired_with_clock(cast(^db.SQLite_DB)data, input, scope.clock)
-	if outcome.kind != .Ok {
-		return convert_outcome(outcome)
-	}
-	return convert_outcome(outcome)
+	if !port_ready(data, scope) do return {kind = .Failed}
+	context.temp_allocator = scope.allocator
+	return convert_outcome(cleanup_expired(cast(^db.SQLite_DB)data, now, scope.clock))
 }
 
 Outcome :: struct {
@@ -530,6 +452,33 @@ commit :: proc(database: ^db.SQLite_DB) -> (outcome: Outcome) {
 
 rollback :: proc(database: ^db.SQLite_DB) {
 	db.rollback_transaction(database)
+}
+
+// Takes the write lock, then reads the clock: a caller that waited for the lock
+// must not act on the timestamp it captured before waiting. Without a clock the
+// caller's time stands. On failure no transaction is left open.
+@(private)
+begin_at :: proc(
+	database: ^db.SQLite_DB,
+	initial_now: i64,
+	clock: core.Clock,
+) -> (
+	now: i64,
+	outcome: Outcome,
+) {
+	outcome = begin(database)
+	if outcome.kind != .Ok do return
+	now = initial_now
+	if clock.now_unix == nil do return
+	now = clock.now_unix(clock.data)
+	if now <= 0 {
+		rollback(database)
+		outcome = {
+			kind = .Failed,
+			err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
+		}
+	}
+	return
 }
 
 write_row :: proc(
@@ -592,24 +541,6 @@ two_text :: proc(left, right: string) -> (first, second: cstring, outcome: Outco
 	return
 }
 
-two_text_values :: proc(
-	left, right: string,
-) -> (
-	first, second: db.SQLite_Value,
-	outcome: Outcome,
-) {
-	left_text, right_text, bind := two_text(left, right)
-	if bind.kind != .Ok {
-		outcome = bind
-		return
-	}
-
-	first = left_text
-	second = right_text
-
-	return
-}
-
 optional_texts :: proc(left, right: string) -> (first, second: db.SQLite_Value, outcome: Outcome) {
 	first = cstring(nil)
 	second = cstring(nil)
@@ -664,24 +595,10 @@ constraint_text :: proc(outcome: Outcome, text: string) -> bool {
 	)
 }
 
-Legacy_Account_Proof :: struct {
-	session_id, account_id:    i64,
-	token_hash, password_hash: string,
-}
-Account_Proof :: Legacy_Account_Proof
-legacy_proof :: proc(p: Legacy_Account_Proof) -> core.Account_Proof {
-	return {
-		session_id = p.session_id,
-		account_id = p.account_id,
-		token_hash = p.token_hash,
-		password_hash = p.password_hash,
-	}
-}
 Provider :: core.Provider
 Account_Row :: core.Account_Row
 Session_Record :: core.Session_Record
 Transaction_Row :: core.Transaction_Row
-Login_Kind :: core.Login_Kind
 Login_Result :: core.Login_Result
 Attach_Result :: core.Attach_Result
 Code_Row :: core.Code_Row
@@ -689,40 +606,13 @@ Pending_Row :: core.Pending_Row
 Identity_Account :: core.Identity_Account
 Active_Session :: core.Active_Session
 Store_Kind :: core.Store_Kind
-PASSWORD_ITERATIONS :: core.PASSWORD_ITERATIONS
-PASSWORD_MIN :: core.PASSWORD_MIN
-PASSWORD_MAX :: core.PASSWORD_MAX
 OAUTH_SECONDS :: core.OAUTH_SECONDS
 SESSION_SECONDS :: core.SESSION_SECONDS
 SESSION_IDLE_SECONDS :: core.SESSION_IDLE_SECONDS
 bytes_equal :: core.bytes_equal
-parse_i64 :: core.parse_i64
-valid_email :: core.valid_email
-password_ok :: core.password_ok
 provider_name :: core.provider_name
-provider_from_name :: core.provider_from_name
 random_token :: proc() -> (string, bool) {return core.random_token(context.temp_allocator)}
 token_hash :: proc(token: string) -> string {return core.token_hash(token, context.temp_allocator)}
-code_challenge :: proc(verifier: string) -> string {
-	return core.code_challenge(verifier, context.temp_allocator)
-}
-base64_url :: proc(data: []byte) -> string {return core.base64_url(data, context.temp_allocator)}
-base64_url_decode :: proc(value: string) -> ([]byte, bool) {
-	return core.base64_url_decode(value, context.temp_allocator)
-}
-hash_password :: proc(password: string) -> (string, bool) {
-	return core.hash_password(password, context.temp_allocator)
-}
-check_password :: proc(password, encoded: string) -> bool {
-	return core.check_password(password, encoded, context.temp_allocator)
-}
-parse_password_hash :: proc(encoded: string) -> ([]byte, []byte, bool) {
-	return core.parse_password_hash(encoded, context.temp_allocator)
-}
-hex_encode :: proc(data: []byte) -> string {return core.hex_encode(data, context.temp_allocator)}
-normalize_email :: proc(value: string) -> (string, bool) {
-	return core.normalize_email(value, context.temp_allocator)
-}
 unix_now :: proc() -> i64 {return time.to_unix_seconds(time.now())}
 
 // users is the person. accounts is that person's single login (user_id is unique).
@@ -979,30 +869,16 @@ migrate :: proc(database: ^db.SQLite_DB) -> db.Database_Error {
 	return err
 }
 
-cleanup_expired :: proc(database: ^db.SQLite_DB, now: i64) -> (outcome: Outcome) {
-	return cleanup_expired_with_clock(database, now, {})
-}
-
-@(private)
-cleanup_expired_with_clock :: proc(
+cleanup_expired :: proc(
 	database: ^db.SQLite_DB,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
 	committed := false
 	defer if !committed do rollback(database)
 	// Bounded batches keep cleanup from monopolizing the shared connection.

@@ -6,12 +6,8 @@ import db "shared:kakunou"
 // A request that reauthenticated before a concurrent reset/revocation must not
 // regain authority afterward. Re-check its session and password snapshot under
 // the mutation transaction's database lock.
-check_proof :: proc(database: ^db.SQLite_DB, proof: Account_Proof, now: i64) -> Outcome {
-	return check_service_proof(database, legacy_proof(proof), now)
-}
-
 @(private)
-check_service_proof :: proc(
+check_proof :: proc(
 	database: ^db.SQLite_DB,
 	proof: core.Account_Proof,
 	now: i64,
@@ -37,38 +33,19 @@ check_service_proof :: proc(
 
 mutate_account :: proc(
 	database: ^db.SQLite_DB,
-	proof: Account_Proof,
-	action, value: string,
-	now: i64,
-) -> (
-	outcome: Outcome,
-) {return mutate_account_with_clock(database, legacy_proof(proof), action, value, now, {})}
-
-@(private)
-mutate_account_with_clock :: proc(
-	database: ^db.SQLite_DB,
 	proof: core.Account_Proof,
 	action, value: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
 	committed := false
 	defer if !committed do rollback(database)
-	outcome = check_service_proof(database, proof, now)
+	outcome = check_proof(database, proof, now)
 	if outcome.kind != .Ok do return
 	switch action {
 	case "password":
@@ -143,44 +120,23 @@ decode_count :: proc(stmt: ^db.SQLite_Statement, output: ^i64) -> db.Database_Er
 create_password_account :: proc(
 	database: ^db.SQLite_DB,
 	email, password_hash: string,
-	now: i64,
-) -> (
-	account_id, user_id: i64,
-	outcome: Outcome,
-) {return create_password_account_with_clock(database, email, password_hash, now, {})}
-
-@(private)
-create_password_account_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	email, password_hash: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	account_id, user_id: i64,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
+	committed := false
+	defer if !committed do rollback(database)
 
 	existing: Account_Row
 	found: bool
 	found, outcome = fetch_account_email(database, email, &existing)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	if found {
-		rollback(database)
 		outcome = {
 			kind = .Conflict,
 		}
@@ -188,13 +144,9 @@ create_password_account_with_clock :: proc(
 	}
 
 	user_id, outcome = insert_user(database, now)
-	if outcome.kind != .Ok {
-		rollback(database)
-		return
-	}
+	if outcome.kind != .Ok do return
 	account_id, outcome = insert_account(database, user_id, email, password_hash, now)
 	if outcome.kind != .Ok {
-		rollback(database)
 		if constraint_text(outcome, "accounts.email") ||
 		   constraint_text(outcome, "accounts.user_id") {
 			outcome = {
@@ -204,6 +156,7 @@ create_password_account_with_clock :: proc(
 		return
 	}
 	outcome = commit(database)
+	committed = true
 	return
 }
 
@@ -377,47 +330,16 @@ issue_email_token :: proc(
 	database: ^db.SQLite_DB,
 	account_id: i64,
 	email, purpose: string,
-	now: i64,
-	proof := Account_Proof{},
-) -> (
-	token: string,
-	outcome: Outcome,
-) {
-	return issue_email_token_with_clock(
-		database,
-		account_id,
-		email,
-		purpose,
-		now,
-		legacy_proof(proof),
-		{},
-	)
-}
-
-@(private)
-issue_email_token_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	account_id: i64,
-	email, purpose: string,
 	initial_now: i64,
 	proof := core.Account_Proof{},
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	token: string,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
 	committed := false
 	defer if !committed do rollback(database)
 	if purpose == "email_change" {
@@ -427,7 +349,7 @@ issue_email_token_with_clock :: proc(
 			}
 			return
 		}
-		outcome = check_service_proof(database, proof, now)
+		outcome = check_proof(database, proof, now)
 		if outcome.kind != .Ok do return
 	}
 	email_text, purpose_text, bind := two_text(email, purpose)
@@ -501,36 +423,16 @@ revoke_account_credentials :: proc(database: ^db.SQLite_DB, account_id: i64) -> 
 redeem_email_token :: proc(
 	database: ^db.SQLite_DB,
 	raw, purpose, password_hash: string,
-	now: i64,
-) -> (
-	session: Session_Record,
-	token: string,
-	outcome: Outcome,
-) {return redeem_email_token_with_clock(database, raw, purpose, password_hash, now, {})}
-
-@(private)
-redeem_email_token_with_clock :: proc(
-	database: ^db.SQLite_DB,
-	raw, purpose, password_hash: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock := core.Clock{},
 ) -> (
 	session: Session_Record,
 	token: string,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
+	now: i64
+	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
-
-	now := initial_now
-	if clock.now_unix != nil {
-		now = clock.now_unix(clock.data); if now <= 0 {
-			rollback(database); outcome = {
-				kind = .Failed,
-				err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
-			}; return
-		}
-	}
 	committed := false
 	defer if !committed do rollback(database)
 	hash, purpose_text, bind := two_text(token_hash(raw), purpose)
