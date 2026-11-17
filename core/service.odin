@@ -474,6 +474,8 @@ send_account_link :: proc(
 	case:
 		return false
 	}
+	// The token rides in the fragment: fragments are never sent to the web server
+	// or included in HTTP Referer.
 	body := fmt.aprintf(
 		"%s\n\n%s%s#token=%s\n\nThis link can be used once. If you didn't request it, you can ignore this email.\n",
 		action,
