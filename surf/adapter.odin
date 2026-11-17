@@ -85,7 +85,9 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 // rebind its private backing allocations. A Scope reference does not own the arena.
 @(private)
 covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
-	if scope, managed := charged.allocator_scope(allocator); managed do return scope, true
+	if scope, managed := charged.allocator_scope(allocator); managed {
+		return scope, true
+	}
 
 	if allocator.procedure != mem.dynamic_arena_allocator_proc || allocator.data == nil {
 		return {}, false
@@ -93,7 +95,9 @@ covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
 
 	arena := cast(^mem.Dynamic_Arena)allocator.data
 	scope, managed := charged.allocator_scope(arena.block_allocator)
-	if !managed do return {}, false
+	if !managed {
+		return {}, false
+	}
 	arrays := []mem.Allocator {
 		arena.used_blocks.allocator,
 		arena.unused_blocks.allocator,
@@ -102,7 +106,9 @@ covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
 
 	for source in arrays {
 		other, tracked := charged.allocator_scope(source)
-		if !tracked || !budget.same_scope(scope, other) do return {}, false
+		if !tracked || !budget.same_scope(scope, other) {
+			return {}, false
+		}
 	}
 
 	return scope, true

@@ -79,7 +79,9 @@ load_config :: proc(development: bool, port := 8080) -> Config {
 
 	for part in strings.split_iterator(&rest, ",") {
 		uri := strings.trim_space(part)
-		if uri == "" do continue
+		if uri == "" {
+			continue
+		}
 
 		if config.redirect_count == len(config.redirect_uris) {
 			config.invalid = true
@@ -98,7 +100,9 @@ load_config :: proc(development: bool, port := 8080) -> Config {
 	}
 
 	if development {
-		if config.client_id == "" do config.client_id = "web"
+		if config.client_id == "" {
+			config.client_id = "web"
+		}
 
 		if config.redirect_count == 0 {
 			config.redirect_uris[0] = fmt.aprintf("%s/oauth/callback", origin)
@@ -117,7 +121,9 @@ mail_ready :: proc(config: ^Config) -> bool {
 
 send_account_link :: proc(config: ^Config, email, purpose, token: string) -> bool {
 	for kind in core.Token_Purpose {
-		if core.token_purpose_text(kind) != purpose do continue
+		if core.token_purpose_text(kind) != purpose {
+			continue
+		}
 		service := core.Service {
 			config = config,
 			mail = {data = config.mail_data, send = config.mailer},

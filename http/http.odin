@@ -281,7 +281,9 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 }
 // 204, expiring the session cookie when the request ended that session.
 no_content :: proc(r: ^Request, cfg: ^Config, clear_session: bool) -> Response {
-	if !clear_session do return respond(r, .No_Content, "", "", "", nil)
+	if !clear_session {
+		return respond(r, .No_Content, "", "", "", nil)
+	}
 
 	return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
 }
@@ -681,7 +683,9 @@ form_content :: proc(request: ^Request) -> bool {
 
 media_type :: proc(request: ^Request) -> string {
 	value := header_value(request, "Content-Type")
-	if cut := strings.index_byte(value, ';'); cut >= 0 do value = value[:cut]
+	if cut := strings.index_byte(value, ';'); cut >= 0 {
+		value = value[:cut]
+	}
 
 	return strings.trim_space(value)
 }
@@ -690,7 +694,9 @@ presented_token :: proc(request: ^Request) -> string {
 	authorization := header_value(request, "Authorization")
 
 	if authorization != "" {
-		if !strings.has_prefix(authorization, "Bearer ") do return ""
+		if !strings.has_prefix(authorization, "Bearer ") {
+			return ""
+		}
 		return strings.trim_space(authorization[len("Bearer "):])
 	}
 
@@ -703,8 +709,12 @@ parse_params :: proc(text: string, allocator: mem.Allocator) -> (params: [16]Par
 
 	for {
 		part, more := strings.split_iterator(&rest, "&")
-		if !more do break
-		if part == "" do continue
+		if !more {
+			break
+		}
+		if part == "" {
+			continue
+		}
 
 		if count == len(params) {
 			ok = false
@@ -743,7 +753,9 @@ parse_params :: proc(text: string, allocator: mem.Allocator) -> (params: [16]Par
 
 param :: proc(params: []Param, key: string) -> (value: string, ok: bool) {
 	for index := len(params) - 1; index >= 0; index -= 1 {
-		if params[index].key == key do return params[index].value, true
+		if params[index].key == key {
+			return params[index].value, true
+		}
 	}
 
 	return
@@ -751,7 +763,9 @@ param :: proc(params: []Param, key: string) -> (value: string, ok: bool) {
 
 decode_component :: proc(value: string, allocator: mem.Allocator) -> (text: string, ok: bool) {
 	buffer, err := make([]byte, len(value), allocator)
-	if err != nil do return
+	if err != nil {
+		return
+	}
 	used := 0
 	index := 0
 
@@ -772,10 +786,14 @@ decode_component :: proc(value: string, allocator: mem.Allocator) -> (text: stri
 			continue
 		}
 
-		if index + 2 >= len(value) do return
+		if index + 2 >= len(value) {
+			return
+		}
 		hi, hi_ok := hex_digit(value[index + 1])
 		lo, lo_ok := hex_digit(value[index + 2])
-		if !hi_ok || !lo_ok do return
+		if !hi_ok || !lo_ok {
+			return
+		}
 		buffer[used] = byte((hi << 4) | lo)
 		used += 1
 		index += 3
@@ -803,11 +821,17 @@ cookie_value :: proc(header, name: string) -> string {
 
 	for {
 		part, more := strings.split_iterator(&rest, ";")
-		if !more do break
+		if !more {
+			break
+		}
 		part = strings.trim_space(part)
 		cut := strings.index_byte(part, '=')
-		if cut <= 0 do continue
-		if part[:cut] == name do found = strings.trim_space(part[cut + 1:])
+		if cut <= 0 {
+			continue
+		}
+		if part[:cut] == name {
+			found = strings.trim_space(part[cut + 1:])
+		}
 	}
 
 	return found
@@ -840,8 +864,12 @@ oauth_error :: proc(request: ^Request, status: http.HTTP_Status, code, descripti
 
 redirect_error :: proc(request: ^Request, uri, code, description, state: string) -> Response {
 	query := fmt.aprintf("error=%s", core.escape_query(code, request.allocator), allocator = request.allocator)
-	if description != "" do query = fmt.aprintf("%s&error_description=%s", query, core.escape_query(description, request.allocator), allocator = request.allocator)
-	if state != "" && header_safe(state) do query = fmt.aprintf("%s&state=%s", query, core.escape_query(state, request.allocator), allocator = request.allocator)
+	if description != "" {
+		query = fmt.aprintf("%s&error_description=%s", query, core.escape_query(description, request.allocator), allocator = request.allocator)
+	}
+	if state != "" && header_safe(state) {
+		query = fmt.aprintf("%s&state=%s", query, core.escape_query(state, request.allocator), allocator = request.allocator)
+	}
 
 	return redirect_result(request, uri, query)
 }
@@ -877,12 +905,16 @@ respond :: proc(
 		count += 1
 	}
 	for cookie in cookies {
-		if cookie == "" || count == len(headers) do continue
+		if cookie == "" || count == len(headers) {
+			continue
+		}
 		headers[count] = {"Set-Cookie", cookie}
 		count += 1
 	}
 	payload: []u8
-	if body != "" do payload = transmute([]u8)body
+	if body != "" {
+		payload = transmute([]u8)body
+	}
 	owned, error := make([]http.Header, count, request.allocator)
 	if error != nil {
 		return {status = .Internal_Server_Error}
@@ -905,7 +937,9 @@ session_view :: proc(session: Session_Record) -> Session_View {
 
 session_cookie :: proc(request: ^Request, config: ^Config, token: string, clear: bool) -> string {
 	secure := ""
-	if !config.development do secure = "; Secure"
+	if !config.development {
+		secure = "; Secure"
+	}
 	max_age := 0 if clear else int(SESSION_SECONDS)
 
 	return fmt.aprintf(

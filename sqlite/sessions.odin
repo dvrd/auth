@@ -14,11 +14,17 @@ revoke_owned_session :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 	outcome = check_proof(database, proof, now)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	count: i64
 	_, outcome = fetch(
 		database,
@@ -27,7 +33,9 @@ revoke_owned_session :: proc(
 		&count,
 		decode_count,
 	)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if count == 0 {
 		outcome = {
 			kind = .Not_Found,
@@ -36,7 +44,9 @@ revoke_owned_session :: proc(
 		return
 	}
 	outcome = write_row(database, "DELETE FROM sessions WHERE id=? AND account_id=?;", {id, proof.account_id})
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	outcome = commit(database)
 	committed = true // commit releases the transaction lock on both outcomes.
 	return
@@ -47,7 +57,9 @@ decode_active_session :: proc(stmt: ^db.SQLite_Statement, output: ^Active_Sessio
 
 	for &value, index in values {
 		read, error := db.column_int(stmt, index)
-		if error.kind != .None do return error
+		if error.kind != .None {
+			return error
+		}
 		value = read
 	}
 
@@ -68,9 +80,13 @@ create_session :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 	account, found, read := find_account_by_id(database, account_id)
 	if read.kind != .Ok {
 		outcome = read
@@ -94,7 +110,9 @@ create_session :: proc(
 	}
 
 	session, token, outcome = insert_account_session(database, account, now)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	outcome = commit(database)
 	committed = true
 	return
@@ -112,11 +130,17 @@ find_session :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 	found, outcome = fetch_session(database, token_hash, &session)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if !found {
 		outcome = commit(database)
 		committed = true
@@ -126,11 +150,15 @@ find_session :: proc(
 		outcome = write_row(database, "DELETE FROM sessions WHERE id = ?;", {session.id})
 		found = false
 		session = {}
-		if outcome.kind != .Ok do return
+		if outcome.kind != .Ok {
+			return
+		}
 	}
 	if found && now - session.last_seen_at >= 60 {
 		outcome = write_row(database, "UPDATE sessions SET last_seen_at=? WHERE id=?;", {now, session.id})
-		if outcome.kind != .Ok do return
+		if outcome.kind != .Ok {
+			return
+		}
 		session.last_seen_at = now
 	}
 	outcome = commit(database)
@@ -148,16 +176,26 @@ delete_session :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 	session: Session_Record
 	found: bool
 	found, outcome = fetch_session(database, token_hash, &session)
-	if outcome.kind != .Ok do return
-	if !found || session.id != id || session.expires_at <= now do return {kind = .Not_Found}
+	if outcome.kind != .Ok {
+		return
+	}
+	if !found || session.id != id || session.expires_at <= now {
+		return {kind = .Not_Found}
+	}
 	outcome = write_row(database, "DELETE FROM sessions WHERE id = ?;", {id})
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	outcome = commit(database)
 	committed = true
 	return
@@ -228,7 +266,9 @@ insert_account_session :: proc(
 		"INSERT INTO sessions (account_id, token_hash, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?);",
 		{account.id, hash_value, session.expires_at, now, now},
 	)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	session.id = db.last_insert_rowid(database)
 	if session.id == 0 {
 		outcome = {
@@ -266,26 +306,42 @@ fetch_session :: proc(
 
 decode_session :: proc(statement: ^db.SQLite_Statement, row: ^Session_Record) -> db.Database_Error {
 	id, err := db.column_int(statement, 0)
-	if err.kind != .None do return err
+	if err.kind != .None {
+		return err
+	}
 
 	account_id, err2 := db.column_int(statement, 1)
-	if err2.kind != .None do return err2
+	if err2.kind != .None {
+		return err2
+	}
 
 	expires_at, err3 := db.column_int(statement, 2)
-	if err3.kind != .None do return err3
+	if err3.kind != .None {
+		return err3
+	}
 
 	user_id, err4 := db.column_int(statement, 3)
-	if err4.kind != .None do return err4
+	if err4.kind != .None {
+		return err4
+	}
 
 	email, _, err5 := db.column_text_optional(statement, 4, context.temp_allocator)
-	if err5.kind != .None do return err5
+	if err5.kind != .None {
+		return err5
+	}
 
 	verified, error := db.column_int(statement, 5)
-	if error.kind != .None do return error
+	if error.kind != .None {
+		return error
+	}
 	created, error2 := db.column_int(statement, 6)
-	if error2.kind != .None do return error2
+	if error2.kind != .None {
+		return error2
+	}
 	seen, error3 := db.column_int(statement, 7)
-	if error3.kind != .None do return error3
+	if error3.kind != .None {
+		return error3
+	}
 	row^ = {
 		verified     = verified > 0,
 		created_at   = created,

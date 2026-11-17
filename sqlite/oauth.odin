@@ -5,7 +5,9 @@ import db "shared:kakunou"
 
 insert_identity :: proc(database: ^db.SQLite_DB, account_id: i64, provider, subject, email: string) -> Outcome {
 	provider_value, subject_value, bind := two_text(provider, subject)
-	if bind.kind != .Ok do return bind
+	if bind.kind != .Ok {
+		return bind
+	}
 	email_value, _, email_outcome := optional_texts(email, "")
 
 	if email_outcome.kind != .Ok {
@@ -47,7 +49,9 @@ insert_code :: proc(
 		"INSERT INTO authorization_codes (code_hash, client_id, redirect_uri, code_challenge, account_id, expires_at) VALUES (?, ?, ?, ?, ?, ?);",
 		{values[0], values[1], values[2], values[3], account_id, now + OAUTH_SECONDS},
 	)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	code = raw
 	return
 }
@@ -64,9 +68,13 @@ insert_pending :: proc(
 		return {kind = .Failed, err = db.make_error(.Execution_Failed, "Could not store the pending link")}
 	}
 	values, outcome := texts(state_hash, cookie_hash, provider, subject)
-	if outcome.kind != .Ok do return outcome
+	if outcome.kind != .Ok {
+		return outcome
+	}
 	outcome = write_row(database, "DELETE FROM pending_links WHERE state_hash = ?;", {values[0]})
-	if outcome.kind != .Ok do return outcome
+	if outcome.kind != .Ok {
+		return outcome
+	}
 	return write_row(
 		database,
 		"INSERT INTO pending_links (state_hash, cookie_hash, account_id, provider, subject, expires_at) VALUES (?, ?, ?, ?, ?, ?);",
@@ -102,25 +110,39 @@ find_identity :: proc(
 
 decode_transaction :: proc(statement: ^db.SQLite_Statement, row: ^Transaction_Row) -> db.Database_Error {
 	id, err := db.column_int(statement, 0)
-	if err.kind != .None do return err
+	if err.kind != .None {
+		return err
+	}
 
 	client_state, err2 := db.column_text(statement, 1, context.temp_allocator)
-	if err2.kind != .None do return err2
+	if err2.kind != .None {
+		return err2
+	}
 
 	redirect_uri, err3 := db.column_text(statement, 2, context.temp_allocator)
-	if err3.kind != .None do return err3
+	if err3.kind != .None {
+		return err3
+	}
 
 	code_challenge, err4 := db.column_text(statement, 3, context.temp_allocator)
-	if err4.kind != .None do return err4
+	if err4.kind != .None {
+		return err4
+	}
 
 	provider, err5 := db.column_text(statement, 4, context.temp_allocator)
-	if err5.kind != .None do return err5
+	if err5.kind != .None {
+		return err5
+	}
 
 	verifier, err6 := db.column_text(statement, 5, context.temp_allocator)
-	if err6.kind != .None do return err6
+	if err6.kind != .None {
+		return err6
+	}
 
 	expires_at, err7 := db.column_int(statement, 6)
-	if err7.kind != .None do return err7
+	if err7.kind != .None {
+		return err7
+	}
 
 	row^ = {
 		id             = id,
@@ -137,22 +159,34 @@ decode_transaction :: proc(statement: ^db.SQLite_Statement, row: ^Transaction_Ro
 
 decode_code :: proc(statement: ^db.SQLite_Statement, row: ^Code_Row) -> db.Database_Error {
 	id, err := db.column_int(statement, 0)
-	if err.kind != .None do return err
+	if err.kind != .None {
+		return err
+	}
 
 	redirect_uri, err2 := db.column_text(statement, 1, context.temp_allocator)
-	if err2.kind != .None do return err2
+	if err2.kind != .None {
+		return err2
+	}
 
 	challenge, err3 := db.column_text(statement, 2, context.temp_allocator)
-	if err3.kind != .None do return err3
+	if err3.kind != .None {
+		return err3
+	}
 
 	account_id, err4 := db.column_int(statement, 3)
-	if err4.kind != .None do return err4
+	if err4.kind != .None {
+		return err4
+	}
 
 	expires_at, err5 := db.column_int(statement, 4)
-	if err5.kind != .None do return err5
+	if err5.kind != .None {
+		return err5
+	}
 
 	client, client_err := db.column_text(statement, 5, context.temp_allocator)
-	if client_err.kind != .None do return client_err
+	if client_err.kind != .None {
+		return client_err
+	}
 	row^ = {
 		client_id      = client,
 		id             = id,
@@ -167,16 +201,24 @@ decode_code :: proc(statement: ^db.SQLite_Statement, row: ^Code_Row) -> db.Datab
 
 decode_pending :: proc(statement: ^db.SQLite_Statement, row: ^Pending_Row) -> db.Database_Error {
 	account_id, err := db.column_int(statement, 0)
-	if err.kind != .None do return err
+	if err.kind != .None {
+		return err
+	}
 
 	provider, err2 := db.column_text(statement, 1, context.temp_allocator)
-	if err2.kind != .None do return err2
+	if err2.kind != .None {
+		return err2
+	}
 
 	subject, err3 := db.column_text(statement, 2, context.temp_allocator)
-	if err3.kind != .None do return err3
+	if err3.kind != .None {
+		return err3
+	}
 
 	expires_at, err4 := db.column_int(statement, 3)
-	if err4.kind != .None do return err4
+	if err4.kind != .None {
+		return err4
+	}
 
 	row^ = {
 		account_id = account_id,
@@ -190,10 +232,14 @@ decode_pending :: proc(statement: ^db.SQLite_Statement, row: ^Pending_Row) -> db
 
 decode_identity_account :: proc(statement: ^db.SQLite_Statement, row: ^Identity_Account) -> db.Database_Error {
 	account_id, err := db.column_int(statement, 0)
-	if err.kind != .None do return err
+	if err.kind != .None {
+		return err
+	}
 
 	user_id, err2 := db.column_int(statement, 1)
-	if err2.kind != .None do return err2
+	if err2.kind != .None {
+		return err2
+	}
 
 	row^ = {
 		account_id = account_id,
@@ -209,7 +255,9 @@ save_transaction :: proc(
 	expires_at: i64,
 ) -> Outcome {
 	values, outcome := texts(state_hash, client_state, redirect_uri, code_challenge, provider, verifier)
-	if outcome.kind != .Ok do return outcome
+	if outcome.kind != .Ok {
+		return outcome
+	}
 	return write_row(
 		database,
 		"INSERT INTO oauth_transactions (state_hash, client_state, redirect_uri, code_challenge, provider, verifier, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?);",
@@ -244,7 +292,9 @@ load_transaction :: proc(
 
 delete_transaction :: proc(database: ^db.SQLite_DB, state_hash: string) -> Outcome {
 	hash, outcome := one_text(state_hash)
-	if outcome.kind != .Ok do return outcome
+	if outcome.kind != .Ok {
+		return outcome
+	}
 
 	return write_row(database, "DELETE FROM oauth_transactions WHERE state_hash = ?;", {hash})
 }
@@ -263,20 +313,28 @@ complete_provider_login :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 
 	row: Transaction_Row
 	found: bool
 	row, found, outcome = load_transaction(database, state_hash)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if !found || row.expires_at <= now || row.provider != provider {
 		result.kind = .Missing
 		return
 	}
 	outcome = write_row(database, "DELETE FROM oauth_transactions WHERE id = ?;", {row.id})
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 
 	result.redirect_uri = row.redirect_uri
 	result.client_state = row.client_state
@@ -300,7 +358,9 @@ complete_provider_login :: proc(
 				"UPDATE accounts SET email_verified_at=? WHERE id=? AND email=?;",
 				{now, identity_account, email_text},
 			)
-			if outcome.kind != .Ok do return
+			if outcome.kind != .Ok {
+				return
+			}
 		}
 
 		result.code, outcome = insert_code(
@@ -311,7 +371,9 @@ complete_provider_login :: proc(
 			identity_account,
 			now,
 		)
-		if outcome.kind != .Ok do return
+		if outcome.kind != .Ok {
+			return
+		}
 		outcome = commit(database)
 		committed = true
 		result.kind = .Code
@@ -321,16 +383,22 @@ complete_provider_login :: proc(
 	}
 
 	stored_email := ""
-	if verified do stored_email = email
+	if verified {
+		stored_email = email
+	}
 	if stored_email != "" {
 		existing: Account_Row
 		email_found: bool
 		existing, email_found, outcome = find_account_by_email(database, stored_email)
-		if outcome.kind != .Ok do return
+		if outcome.kind != .Ok {
+			return
+		}
 
 		if email_found {
 			outcome = insert_pending(database, cookie_hash, existing.id, provider, subject, row.client_state, now)
-			if outcome.kind != .Ok do return
+			if outcome.kind != .Ok {
+				return
+			}
 			outcome = commit(database)
 			committed = true
 			result.kind = .Email_Exists
@@ -342,18 +410,28 @@ complete_provider_login :: proc(
 
 	user_id: i64
 	user_id, outcome = insert_user(database, now)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	account_id: i64
 	account_id, outcome = insert_account(database, user_id, stored_email, "", now)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	outcome = insert_identity(database, account_id, provider, subject, stored_email)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if stored_email != "" {
 		outcome = write_row(database, "UPDATE accounts SET email_verified_at=? WHERE id=?;", {now, account_id})
-		if outcome.kind != .Ok do return
+		if outcome.kind != .Ok {
+			return
+		}
 	}
 	result.code, outcome = insert_code(database, client_id, row.redirect_uri, row.code_challenge, account_id, now)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	outcome = commit(database)
 	committed = true
 	result.kind = .Code
@@ -374,9 +452,13 @@ redeem_authorization :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 
 	hash, bind := one_text(code_hash)
 	if bind.kind != .Ok {
@@ -392,7 +474,9 @@ redeem_authorization :: proc(
 		&code,
 		decode_code,
 	)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if !found {
 		outcome = {
 			kind = .Not_Found,
@@ -407,20 +491,26 @@ redeem_authorization :: proc(
 		code.redirect_uri == redirect_uri &&
 		bytes_equal(code.code_challenge, challenge)
 	outcome = write_row(database, "DELETE FROM authorization_codes WHERE id = ?;", {code.id})
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if !matches {
 		outcome = commit(database)
 		committed = true
 
-		if outcome.kind == .Ok do outcome = {
-			kind = .Not_Found,
+		if outcome.kind == .Ok {
+			outcome = {
+				kind = .Not_Found,
+			}
 		}
 
 		return
 	}
 
 	session, token, outcome = insert_session(database, code.account_id, now)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	outcome = commit(database)
 	committed = true
 	return
@@ -440,9 +530,13 @@ attach_identity :: proc(
 ) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	committed := false
-	defer if !committed do rollback(database)
+	defer if !committed {
+		rollback(database)
+	}
 
 	state, cookie, bind := two_text(state_hash, cookie_hash)
 	if bind.kind != .Ok {
@@ -458,7 +552,9 @@ attach_identity :: proc(
 		&pending,
 		decode_pending,
 	)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if !found || pending.expires_at <= now {
 		outcome = {
 			kind = .Not_Found,
@@ -470,7 +566,9 @@ attach_identity :: proc(
 	account: Account_Row
 	account_found: bool
 	account, account_found, outcome = find_account_by_id(database, account_id)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if !account_found {
 		outcome = {
 			kind = .Not_Found,
@@ -492,8 +590,10 @@ attach_identity :: proc(
 		outcome = check_proof(database, proof, now)
 
 		if outcome.kind != .Ok || proof.account_id != account_id {
-			if outcome.kind == .Ok do outcome = {
-				kind = .Not_Found,
+			if outcome.kind == .Ok {
+				outcome = {
+					kind = .Not_Found,
+				}
 			}
 
 			return
@@ -524,8 +624,10 @@ attach_identity :: proc(
 		outcome = insert_identity(database, account_id, pending.provider, pending.subject, "")
 
 		if outcome.kind != .Ok {
-			if constraint_text(outcome, "identities.provider") do outcome = {
-				kind = .Conflict,
+			if constraint_text(outcome, "identities.provider") {
+				outcome = {
+					kind = .Conflict,
+				}
 			}
 
 			return
@@ -536,10 +638,14 @@ attach_identity :: proc(
 		"DELETE FROM pending_links WHERE state_hash = ? AND cookie_hash = ?;",
 		{state, cookie},
 	)
-	if outcome.kind != .Ok do return
+	if outcome.kind != .Ok {
+		return
+	}
 	if open_session {
 		result.session, result.token, outcome = insert_account_session(database, account, now)
-		if outcome.kind != .Ok do return
+		if outcome.kind != .Ok {
+			return
+		}
 		result.created_session = true
 	}
 	result.provider = pending.provider

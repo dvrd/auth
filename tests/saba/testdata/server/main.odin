@@ -42,7 +42,9 @@ main :: proc() {
 		ranges = ranges[:],
 	}
 
-	if mode == "untrusted" do policy.ranges = ranges[1:]
+	if mode == "untrusted" {
+		policy.ranges = ranges[1:]
+	}
 	state.adapter = {
 		service = &service,
 	}

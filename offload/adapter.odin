@@ -44,12 +44,18 @@ handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request
 	}
 
 	route, matched := mapping.match(request.method, request.path)
-	if !matched do return {status = .Not_Found}
+	if !matched {
+		return {status = .Not_Found}
+	}
 	request.route = route.pattern
 	lane := select_lane(config, route.id)
-	if lane == nil do return {status = .Service_Unavailable}
+	if lane == nil {
+		return {status = .Service_Unavailable}
+	}
 	job := new_job(config.service, request.resources)
-	if job == nil do return allocation_failure(request)
+	if job == nil {
+		return allocation_failure(request)
+	}
 	allocator := mem.dynamic_arena_allocator(&job.arena)
 	peer, status := identity.resolve_identity(conn, request, config.identity, allocator)
 
@@ -101,7 +107,9 @@ new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
 
 	if budget.same_scope(scope, scope) {
 		owner, error := charged.create(scope)
-		if error.kind != .None do return nil
+		if error.kind != .None {
+			return nil
+		}
 		binding = owner
 		allocator = charged.allocator(owner)
 	}
@@ -180,7 +188,9 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	job.request.headers, job.request.body = headers, body
 	job.request.has_content_length = request.has_content_length || request.chunked
 	retained, ok := server.retain_request_context(request.cancellation)
-	if !ok do return false
+	if !ok {
+		return false
+	}
 	job.cancellation = retained
 
 	return true
@@ -189,7 +199,9 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 @(private)
 run :: proc(data: rawptr, ctx: pool.Work_Context) -> bool {
 	job := cast(^Job)data
-	if pool.cancelled(ctx) || server.request_cancelled(job.cancellation) do return false
+	if pool.cancelled(ctx) || server.request_cancelled(job.cancellation) {
+		return false
+	}
 	call := core.Call {
 		allocator     = job.request.allocator,
 		peer_identity = job.peer,

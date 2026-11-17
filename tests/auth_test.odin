@@ -6,7 +6,9 @@ import "core:testing"
 import db "shared:kakunou"
 
 open_auth :: proc(t: ^testing.T) -> (database: ^db.SQLite_DB, ok: bool) {
-	if !testing.expect(t, db.open(&database, ":memory:").kind == .None, "open standalone database") do return
+	if !testing.expect(t, db.open(&database, ":memory:").kind == .None, "open standalone database") {
+		return
+	}
 	ok = testing.expect(t, auth.init_schema(database).kind == .None, "initialize auth without application migrations")
 
 	if !ok {
@@ -26,14 +28,20 @@ count_rows :: proc(t: ^testing.T, database: ^db.SQLite_DB, sql: cstring, expecte
 @(test)
 standalone_schema_is_repeatable_and_owns_only_auth_tables :: proc(t: ^testing.T) {
 	database, ready := open_auth(t)
-	if !ready do return
+	if !ready {
+		return
+	}
 	defer db.close(database)
 	testing.expect(t, auth.init_schema(database).kind == .None, "repeat initialization")
 	now := auth.unix_now()
 	id, user, created := auth.create_password_account(database, "person@example.test", "fixture-hash", now)
-	if !testing.expect(t, created.kind == .Ok && id > 0 && user > 0, "create an independent account") do return
+	if !testing.expect(t, created.kind == .Ok && id > 0 && user > 0, "create an independent account") {
+		return
+	}
 	_, _, logged := auth.create_session(database, id, now)
-	if !testing.expect(t, logged.kind == .Ok, "create dependent session") do return
+	if !testing.expect(t, logged.kind == .Ok, "create dependent session") {
+		return
+	}
 	count_rows(
 		t,
 		database,
@@ -52,7 +60,9 @@ passwords_are_validated_hashed_and_checked :: proc(t: ^testing.T) {
 		"password bounds",
 	)
 	hashed, ok := auth.hash_password("a sufficiently long password")
-	if !testing.expect(t, ok && strings.has_prefix(hashed, "pbkdf2-sha256$"), "salted password encoding") do return
+	if !testing.expect(t, ok && strings.has_prefix(hashed, "pbkdf2-sha256$"), "salted password encoding") {
+		return
+	}
 	testing.expect(t, auth.check_password("a sufficiently long password", hashed), "matching password")
 	testing.expect(t, !auth.check_password("a different long password", hashed), "reject mismatched password")
 	testing.expect(t, !auth.check_password("a sufficiently long password", "invalid"), "reject malformed hash")
@@ -125,13 +135,19 @@ external_delivery_adapter_receives_generic_account_links :: proc(t: ^testing.T) 
 @(test)
 email_tokens_enforce_purpose_expiry_and_single_use :: proc(t: ^testing.T) {
 	database, ready := open_auth(t)
-	if !ready do return
+	if !ready {
+		return
+	}
 	defer db.close(database)
 	now := auth.unix_now()
 	id, _, created := auth.create_password_account(database, "person@example.test", "fixture-hash", now)
-	if !testing.expect(t, created.kind == .Ok, "create token owner") do return
+	if !testing.expect(t, created.kind == .Ok, "create token owner") {
+		return
+	}
 	raw, issued := auth.issue_email_token(database, id, "person@example.test", "magic", now)
-	if !testing.expect(t, issued.kind == .Ok && raw != "", "issue magic token") do return
+	if !testing.expect(t, issued.kind == .Ok && raw != "", "issue magic token") {
+		return
+	}
 	_, _, wrong := auth.redeem_email_token(database, raw, "verify", "", now)
 	testing.expect_value(t, wrong.kind, auth.Store_Kind.Not_Found)
 	session, bearer, redeemed := auth.redeem_email_token(database, raw, "magic", "", now)
@@ -139,7 +155,9 @@ email_tokens_enforce_purpose_expiry_and_single_use :: proc(t: ^testing.T) {
 	_, _, replay := auth.redeem_email_token(database, raw, "magic", "", now)
 	testing.expect_value(t, replay.kind, auth.Store_Kind.Not_Found)
 	expiring, another := auth.issue_email_token(database, id, "person@example.test", "magic", now)
-	if !testing.expect(t, another.kind == .Ok && expiring != "", "issue another token") do return
+	if !testing.expect(t, another.kind == .Ok && expiring != "", "issue another token") {
+		return
+	}
 	_, _, expired := auth.redeem_email_token(database, expiring, "magic", "", now + 601)
 	testing.expect_value(t, expired.kind, auth.Store_Kind.Not_Found)
 	count_rows(t, database, "SELECT COUNT(*) FROM sessions;", 1)
@@ -148,15 +166,21 @@ email_tokens_enforce_purpose_expiry_and_single_use :: proc(t: ^testing.T) {
 @(test)
 sessions_reject_stale_password_proof_and_revoked_tokens :: proc(t: ^testing.T) {
 	database, ready := open_auth(t)
-	if !ready do return
+	if !ready {
+		return
+	}
 	defer db.close(database)
 	now := auth.unix_now()
 	id, _, created := auth.create_password_account(database, "person@example.test", "fixture-hash", now)
-	if !testing.expect(t, created.kind == .Ok, "create session owner") do return
+	if !testing.expect(t, created.kind == .Ok, "create session owner") {
+		return
+	}
 	_, _, stale := auth.create_session(database, id, now, "old-password-hash")
 	testing.expect_value(t, stale.kind, auth.Store_Kind.Not_Found)
 	session, bearer, created_session := auth.create_session(database, id, now, "fixture-hash")
-	if !testing.expect(t, created_session.kind == .Ok, "fresh password snapshot") do return
+	if !testing.expect(t, created_session.kind == .Ok, "fresh password snapshot") {
+		return
+	}
 	hash := auth.token_hash(bearer)
 	_, found, read := auth.find_session(database, hash, now)
 	testing.expect(t, read.kind == .Ok && found, "live session")

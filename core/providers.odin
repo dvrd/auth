@@ -38,7 +38,9 @@ authorize_location :: proc(
 		escape_query(challenge, allocator),
 		allocator = allocator,
 	)
-	if provider == .Apple do location = fmt.aprintf("%s&response_mode=form_post&nonce=%s", location, token_hash(state, allocator), allocator = allocator)
+	if provider == .Apple {
+		location = fmt.aprintf("%s&response_mode=form_post&nonce=%s", location, token_hash(state, allocator), allocator = allocator)
+	}
 	return location
 }
 
@@ -54,15 +56,23 @@ exchange :: proc(
 	config := service.config
 	allocator := call.allocator
 
-	if service.http.exchange == nil do return
+	if service.http.exchange == nil {
+		return
+	}
 	client := config.providers[provider]
-	if client.client_id == "" do return
+	if client.client_id == "" {
+		return
+	}
 
 	body := token_form(config, provider, code, verifier, allocator)
 	authorization := ""
-	if provider == .Twitter && client.client_secret != "" do authorization = basic_authorization(client.client_id, client.client_secret, allocator)
+	if provider == .Twitter && client.client_secret != "" {
+		authorization = basic_authorization(client.client_id, client.client_secret, allocator)
+	}
 	accept := ""
-	if provider == .GitHub || provider == .Twitter do accept = "application/json"
+	if provider == .GitHub || provider == .Twitter {
+		accept = "application/json"
+	}
 	status, response, called := provider_http(
 		service,
 		call,
@@ -73,7 +83,9 @@ exchange :: proc(
 		authorization,
 		transmute([]byte)body,
 	)
-	if !called || status != 200 do return
+	if !called || status != 200 {
+		return
+	}
 
 	switch provider {
 	case .Apple:
@@ -97,7 +109,9 @@ exchange :: proc(
 token_form :: proc(config: ^Config, provider: Provider, code, verifier: string, allocator: mem.Allocator) -> string {
 	client := config.providers[provider]
 	secret := ""
-	if provider != .Twitter do secret = fmt.aprintf("&client_secret=%s", escape_query(client.client_secret, allocator), allocator = allocator)
+	if provider != .Twitter {
+		secret = fmt.aprintf("&client_secret=%s", escape_query(client.client_secret, allocator), allocator = allocator)
+	}
 
 	return fmt.aprintf(
 		"grant_type=authorization_code&code=%s&redirect_uri=%s&client_id=%s%s&code_verifier=%s",
@@ -113,7 +127,9 @@ token_form :: proc(config: ^Config, provider: Provider, code, verifier: string, 
 basic_authorization :: proc(client_id, client_secret: string, allocator: mem.Allocator) -> string {
 	raw := fmt.aprintf("%s:%s", client_id, client_secret, allocator = allocator)
 	encoded, err := base64.encode(transmute([]byte)raw, base64.ENC_TABLE, allocator)
-	if err != nil do return ""
+	if err != nil {
+		return ""
+	}
 
 	return fmt.aprintf("Basic %s", encoded, allocator = allocator)
 }
@@ -131,7 +147,9 @@ bearer_identity :: proc(
 	allocator := call.allocator
 
 	access, found := json_string_field(token_response, "access_token", allocator)
-	if !found do return
+	if !found {
+		return
+	}
 	status, response, called := provider_http(
 		service,
 		call,
@@ -142,15 +160,21 @@ bearer_identity :: proc(
 		fmt.aprintf("Bearer %s", access, allocator = allocator),
 		nil,
 	)
-	if !called || status != 200 do return
+	if !called || status != 200 {
+		return
+	}
 	return read(response, allocator)
 }
 
 google_identity :: proc(data: []byte, allocator: mem.Allocator) -> (identity: Upstream_Identity, ok: bool) {
 	object, parsed := json_object(data, allocator)
-	if !parsed do return
+	if !parsed {
+		return
+	}
 	identity.subject, ok = json_string(object["sub"])
-	if !ok do return
+	if !ok {
+		return
+	}
 	email, _ := json_string(object["email"])
 	verified, _ := json_bool(object["email_verified"])
 
@@ -163,9 +187,13 @@ google_identity :: proc(data: []byte, allocator: mem.Allocator) -> (identity: Up
 
 twitter_identity :: proc(data: []byte, allocator: mem.Allocator) -> (identity: Upstream_Identity, ok: bool) {
 	object, parsed := json_object(data, allocator)
-	if !parsed do return
+	if !parsed {
+		return
+	}
 	user, is_object := object["data"].(json.Object)
-	if !is_object do return
+	if !is_object {
+		return
+	}
 	identity.subject, ok = json_string(user["id"])
 
 	return
@@ -182,7 +210,9 @@ github_identity :: proc(
 	allocator := call.allocator
 
 	access, found := json_string_field(token_response, "access_token", allocator)
-	if !found do return
+	if !found {
+		return
+	}
 	authorization := fmt.aprintf("Bearer %s", access, allocator = allocator)
 	status, response, called := provider_http(
 		service,
@@ -194,11 +224,17 @@ github_identity :: proc(
 		authorization,
 		nil,
 	)
-	if !called || status != 200 do return
+	if !called || status != 200 {
+		return
+	}
 	object, parsed := json_object(response, allocator)
-	if !parsed do return
+	if !parsed {
+		return
+	}
 	id, id_ok := json_i64(object["id"])
-	if !id_ok do return
+	if !id_ok {
+		return
+	}
 	identity.subject = fmt.aprintf("%d", id, allocator = allocator)
 	ok = true
 
@@ -212,27 +248,41 @@ github_identity :: proc(
 		authorization,
 		nil,
 	)
-	if !email_called || email_status != 200 do return
+	if !email_called || email_status != 200 {
+		return
+	}
 	identity.email, identity.verified = github_primary_email(emails, allocator)
 	return
 }
 
 github_primary_email :: proc(data: []byte, allocator: mem.Allocator) -> (email: string, verified: bool) {
 	value, err := json.parse(data, .JSON, true, allocator)
-	if err != nil do return
+	if err != nil {
+		return
+	}
 	list, is_array := value.(json.Array)
-	if !is_array do return
+	if !is_array {
+		return
+	}
 
 	for item in list {
 		object, is_object := item.(json.Object)
-		if !is_object do continue
+		if !is_object {
+			continue
+		}
 		primary, _ := json_bool(object["primary"])
 		verified_email, _ := json_bool(object["verified"])
-		if !primary || !verified_email do continue
+		if !primary || !verified_email {
+			continue
+		}
 		candidate, found := json_string(object["email"])
-		if !found do continue
+		if !found {
+			continue
+		}
 		normalized, email_ok := normalize_email(candidate, allocator)
-		if !email_ok do continue
+		if !email_ok {
+			continue
+		}
 		return normalized, true
 	}
 
@@ -241,14 +291,18 @@ github_primary_email :: proc(data: []byte, allocator: mem.Allocator) -> (email: 
 
 json_string_field :: proc(data: []byte, key: string, allocator: mem.Allocator) -> (string, bool) {
 	object, ok := json_object(data, allocator)
-	if !ok do return "", false
+	if !ok {
+		return "", false
+	}
 
 	return json_string(object[key])
 }
 
 json_object :: proc(data: []byte, allocator: mem.Allocator) -> (json.Object, bool) {
 	value, err := json.parse(data, .JSON, true, allocator)
-	if err != .None do return {}, false
+	if err != .None {
+		return {}, false
+	}
 	object, ok := value.(json.Object)
 
 	return object, ok
@@ -256,7 +310,9 @@ json_object :: proc(data: []byte, allocator: mem.Allocator) -> (json.Object, boo
 
 json_string :: proc(value: json.Value) -> (string, bool) {
 	text, ok := value.(json.String)
-	if !ok || text == "" do return "", false
+	if !ok || text == "" {
+		return "", false
+	}
 
 	return string(text), true
 }
@@ -330,9 +386,13 @@ is_unreserved :: proc(character: rune) -> bool {
 }
 
 escape_query :: proc(value: string, allocator: mem.Allocator) -> string {
-	if strings.contains_rune(value, 0) do return ""
+	if strings.contains_rune(value, 0) {
+		return ""
+	}
 	encoded, err := make([]byte, len(value) * 3, allocator)
-	if err != nil do return ""
+	if err != nil {
+		return ""
+	}
 	digits := "0123456789ABCDEF"
 	used := 0
 

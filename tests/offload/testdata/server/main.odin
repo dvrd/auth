@@ -35,7 +35,9 @@ State :: struct {
 }
 route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	state := cast(^State)p
-	if response, handled := mail_route(state, request); handled do return response
+	if response, handled := mail_route(state, request); handled {
+		return response
+	}
 
 	if request.path == "/late-release" {
 		sync.post(&state.late_release)
@@ -51,7 +53,9 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	if request.path == "/provider-release" {
-		for _ in 0 ..< 4 do sync.post(&state.provider_release)
+		for _ in 0 ..< 4 {
+			sync.post(&state.provider_release)
+		}
 		return {status = .OK}
 	}
 
@@ -62,7 +66,9 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 		return {status = .OK, body = transmute([]u8)body}
 	}
 
-	if request.path == "/cheap" do return {status = .OK, body = transmute([]u8)string("cheap")}
+	if request.path == "/cheap" {
+		return {status = .OK, body = transmute([]u8)string("cheap")}
+	}
 
 	if request.path == "/stats" {
 		s := pool.stats(&state.password)
@@ -71,7 +77,9 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	local := state.adapter
-	if request.query == "lifetime=deadline" do local.timeout = 80 * time.Millisecond
+	if request.query == "lifetime=deadline" {
+		local.timeout = 80 * time.Millisecond
+	}
 	response := adapter.handler(&local, conn, request)
 
 	if request.query == "lifetime=peer" || request.query == "lifetime=deadline" || request.query == "lifetime=stop" {
@@ -227,7 +235,9 @@ late_find :: proc(
 	return row, found, outcome
 }
 observe :: proc(p: rawptr, event: ^server.Request_Event) {
-	if event.route == "/late-auth" do sync.atomic_add(&(cast(^State)p).late_finished, 1)
+	if event.route == "/late-auth" {
+		sync.atomic_add(&(cast(^State)p).late_finished, 1)
+	}
 }
 
 configure :: proc(state: ^State, service: ^auth.Service, config: ^auth.Config) {
@@ -276,7 +286,9 @@ configure :: proc(state: ^State, service: ^auth.Service, config: ^auth.Config) {
 
 mail_send :: proc(p: rawptr, recipient, subject, body: string) -> bool {
 	state := cast(^State)p
-	if !sync.atomic_load(&state.mail_hold) do return false
+	if !sync.atomic_load(&state.mail_hold) {
+		return false
+	}
 	sync.atomic_add(&state.mail_calls, 1)
 	assert(sync.sema_wait_with_timeout(&state.mail_release, 10 * time.Second))
 	assert(recipient == "wire@example.test" && subject != "" && len(body) > 0)
@@ -291,7 +303,9 @@ mail_route :: proc(state: ^State, request: ^server.Request) -> (server.Response,
 	}
 
 	if request.path == "/mail-release" {
-		for _ in 0 ..< 2 do sync.post(&state.mail_release)
+		for _ in 0 ..< 2 {
+			sync.post(&state.mail_release)
+		}
 		return {status = .OK}, true
 	}
 

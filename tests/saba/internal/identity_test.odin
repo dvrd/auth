@@ -127,7 +127,9 @@ proxy_chain_trust_and_strict_repeated_header_policy :: proc(t: ^testing.T) {
 		}) {
 		address, ok := resolver.resolve(resolver.data, peer, item.headers)
 		testing.expect_value(t, ok, item.ok)
-		if ok do testing.expect_value(t, address, fixture_ip(item.expected))
+		if ok {
+			testing.expect_value(t, address, fixture_ip(item.expected))
+		}
 		// Untrusted direct clients cannot change identity, even with malformed XFF.
 		direct, direct_ok := resolver.resolve(resolver.data, fixture_ip("192.0.2.55"), item.headers)
 		testing.expect(t, direct_ok)

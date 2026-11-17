@@ -64,7 +64,9 @@ managed_case :: proc(adapter: ^host.Adapter, url, mode: string) {
 	mem.tracking_allocator_init(&tracker, rt.heap_allocator(), rt.heap_allocator())
 	backing := mem.tracking_allocator(&tracker)
 	limit: u64 = 8 * mem.Megabyte
-	if mode == "managed-denied" do limit = 32 * mem.Kilobyte
+	if mode == "managed-denied" {
+		limit = 32 * mem.Kilobyte
+	}
 	scope, error := budget.create_root({bytes = limit, streams = 1}, backing)
 	assert(error == .None)
 	binding, bound := charged.create(scope, {backing = backing, metadata_allocator = backing})

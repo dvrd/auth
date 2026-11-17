@@ -42,15 +42,27 @@ https_exchange :: proc(
 	response: []byte,
 	ok: bool,
 ) {
-	if method != "GET" && method != "POST" do return
-	if !strings.has_prefix(url, "https://") || len(body) > HTTPS_BODY_LIMIT do return
+	if method != "GET" && method != "POST" {
+		return
+	}
+	if !strings.has_prefix(url, "https://") || len(body) > HTTPS_BODY_LIMIT {
+		return
+	}
 	for value in ([]string{url, content_type, accept, authorization}) {
-		if header_injection(value) do return
+		if header_injection(value) {
+			return
+		}
 	}
 	options: HTTPS_Options
-	if data != nil do options = (cast(^HTTPS_Options)data)^
-	if options.connect_timeout_ms == 0 do options.connect_timeout_ms = 5_000
-	if options.timeout_ms == 0 do options.timeout_ms = 10_000
+	if data != nil {
+		options = (cast(^HTTPS_Options)data)^
+	}
+	if options.connect_timeout_ms == 0 {
+		options.connect_timeout_ms = 5_000
+	}
+	if options.timeout_ms == 0 {
+		options.timeout_ms = 10_000
+	}
 	limit := int(max(i64) / i64(time.Millisecond))
 	if options.connect_timeout_ms < 0 ||
 	   options.timeout_ms < 0 ||
@@ -58,7 +70,9 @@ https_exchange :: proc(
 	   options.timeout_ms > limit {
 		return
 	}
-	if header_injection(options.ca_file) do return
+	if header_injection(options.ca_file) {
+		return
+	}
 
 	platform: [1]^x509.Certificate
 	roots := platform[:0]
@@ -69,9 +83,13 @@ https_exchange :: proc(
 	}
 	if options.ca_file != "" {
 		allocated, pool_error := new(tls_api.Root_Pool)
-		if pool_error != nil || allocated == nil do return
+		if pool_error != nil || allocated == nil {
+			return
+		}
 		pool = allocated
-		if tls_api.root_pool_load_file(pool, options.ca_file).kind != .None do return
+		if tls_api.root_pool_load_file(pool, options.ca_file).kind != .None {
+			return
+		}
 		roots = pool.roots[:pool.count]
 	}
 	headers: [3]http.Header
@@ -81,7 +99,9 @@ https_exchange :: proc(
 			{"Accept", accept},
 			{"Authorization", authorization},
 		}) {
-		if field.value == "" do continue
+		if field.value == "" {
+			continue
+		}
 		headers[count] = field
 		count += 1
 	}
@@ -104,7 +124,9 @@ https_exchange :: proc(
 		return
 	}
 	copied, copy_error := make([]byte, len(call.body), context.temp_allocator)
-	if copy_error != nil do return
+	if copy_error != nil {
+		return
+	}
 	copy(copied, call.body)
 	return call.status, copied, true
 }
@@ -135,7 +157,9 @@ legacy_service :: proc(database: ^db.SQLite_DB, config: ^Config) -> core.Service
 // request allocator the core service asked for.
 legacy_exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocator) -> (int, []byte, bool) {
 	config := cast(^Config)data
-	if config == nil || config.client == nil do return 0, nil, false
+	if config == nil || config.client == nil {
+		return 0, nil, false
+	}
 	context.temp_allocator = allocator
 
 	return config.client(
@@ -156,7 +180,9 @@ legacy_handle :: proc(conn: ^server.Connection, request: ^server.Request, config
 
 	// Forwarded headers are ignored: only the socket peer is trusted.
 	peer, error := net.peer_endpoint(conn.socket)
-	if error != .None do return {status = .Internal_Server_Error}
+	if error != .None {
+		return {status = .Internal_Server_Error}
+	}
 	buffer: [128]u8
 	call := legacy_call(request.allocator)
 	call.peer_identity = fmt.bprintf(buffer[:], "%v", peer.address)
@@ -172,17 +198,23 @@ legacy_handle :: proc(conn: ^server.Connection, request: ^server.Request, config
 	}
 
 	response := mapping.handle(&service, call, &mapped)
-	if mapped.route.pattern != "" do request.route = mapped.route.pattern
+	if mapped.route.pattern != "" {
+		request.route = mapped.route.pattern
+	}
 
 	return {status = response.status, headers = response.headers, body = response.body}
 }
 
 // Matching publishes the route's path parameters on the request.
 handles :: proc(request: ^server.Request) -> bool {
-	if request == nil do return false
+	if request == nil {
+		return false
+	}
 
 	for route in mapping.ROUTES {
-		if server.match_route(request, route.method, route.pattern) do return true
+		if server.match_route(request, route.method, route.pattern) {
+			return true
+		}
 	}
 
 	return false
@@ -192,10 +224,14 @@ handles :: proc(request: ^server.Request) -> bool {
 // including bare failures, are marked uncacheable.
 handle :: proc(conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	response := legacy_handle(conn, request, cast(^Config)context.user_ptr)
-	if request == nil do return response
+	if request == nil {
+		return response
+	}
 
 	for header in response.headers {
-		if strings.equal_fold(header.name, "Cache-Control") do return response
+		if strings.equal_fold(header.name, "Cache-Control") {
+			return response
+		}
 	}
 
 	headers := make([]server.Header, len(response.headers) + 2, request.allocator)
@@ -243,10 +279,14 @@ maintenance_worker :: proc(data: rawptr) {
 			previous := context.temp_allocator
 			context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 			outcome := cleanup_expired(state.database, unix_now())
-			if outcome.kind == .Failed do db.log_error(outcome.err, "Could not clean expired auth records")
+			if outcome.kind == .Failed {
+				db.log_error(outcome.err, "Could not clean expired auth records")
+			}
 
 			if state.extra_cleanup != nil {
-				if error := state.extra_cleanup(state.database, unix_now()); error.kind != .None do db.log_error(error, "Could not clean expired application invitations")
+				if error := state.extra_cleanup(state.database, unix_now()); error.kind != .None {
+					db.log_error(error, "Could not clean expired application invitations")
+				}
 			}
 
 			context.temp_allocator = previous
