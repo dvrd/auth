@@ -54,15 +54,9 @@ exchange :: proc(
 	config := service.config
 	allocator := call.allocator
 
-	if service.http.exchange == nil {
-
-		return
-	}
+	if service.http.exchange == nil do return
 	client := config.providers[provider]
-	if client.client_id == "" {
-
-		return
-	}
+	if client.client_id == "" do return
 
 	body := token_form(config, provider, code, verifier, allocator)
 	authorization := ""
@@ -79,10 +73,7 @@ exchange :: proc(
 		authorization,
 		transmute([]byte)body,
 	)
-	if !called || status != 200 {
-
-		return
-	}
+	if !called || status != 200 do return
 
 	switch provider {
 	case .Apple:

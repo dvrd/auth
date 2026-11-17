@@ -284,21 +284,9 @@ complete_provider_login :: proc(
 	committed := false
 	defer if !committed do rollback(database)
 
-	hash, bind := one_text(state_hash)
-	if bind.kind != .Ok {
-		outcome = bind
-		return
-	}
-
 	row: Transaction_Row
 	found: bool
-	found, outcome = fetch(
-		database,
-		"SELECT id, client_state, redirect_uri, code_challenge, provider, verifier, expires_at FROM oauth_transactions WHERE state_hash = ?;",
-		{hash},
-		&row,
-		decode_transaction,
-	)
+	row, found, outcome = load_transaction(database, state_hash)
 	if outcome.kind != .Ok do return
 	if !found || row.expires_at <= now || row.provider != provider {
 		result.kind = .Missing
@@ -513,13 +501,7 @@ attach_identity :: proc(
 
 	account: Account_Row
 	account_found: bool
-	account_found, outcome = fetch(
-		database,
-		"SELECT id, user_id, email, password_hash, COALESCE(email_verified_at,0) FROM accounts WHERE id = ?;",
-		{account_id},
-		&account,
-		decode_account,
-	)
+	account, account_found, outcome = find_account_by_id(database, account_id)
 	if outcome.kind != .Ok do return
 	if !account_found {
 		outcome = {

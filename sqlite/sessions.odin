@@ -168,13 +168,7 @@ insert_session :: proc(
 ) {
 	account: Account_Row
 	found: bool
-	found, outcome = fetch(
-		database,
-		"SELECT id, user_id, email, password_hash, COALESCE(email_verified_at,0) FROM accounts WHERE id = ?;",
-		{account_id},
-		&account,
-		decode_account,
-	)
+	account, found, outcome = find_account_by_id(database, account_id)
 	if outcome.kind != .Ok do return
 	if !found {
 		outcome = {
