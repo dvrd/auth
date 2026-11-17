@@ -11,6 +11,7 @@ check_proof :: proc(database: ^db.SQLite_DB, proof: core.Account_Proof, now: i64
 	if proof.reauth_until < 0 || (proof.reauth_until > 0 && now > proof.reauth_until) {
 		return {kind = .Not_Found}
 	}
+
 	session: Session_Record
 	found, outcome := fetch_session(database, proof.token_hash, &session)
 	if outcome.kind != .Ok do return outcome
@@ -21,9 +22,11 @@ check_proof :: proc(database: ^db.SQLite_DB, proof: core.Account_Proof, now: i64
 	   session.last_seen_at + SESSION_IDLE_SECONDS <= now {
 		return {kind = .Not_Found}
 	}
+
 	account, exists, read := find_account_by_id(database, proof.account_id)
 	if read.kind != .Ok do return read
 	if !exists || !bytes_equal(account.password_hash, proof.password_hash) do return {kind = .Not_Found}
+
 	return {}
 }
 
@@ -46,15 +49,13 @@ mutate_account :: proc(
 	switch action {
 	case "password":
 		hashed, bind := one_text(value)
+
 		if bind.kind != .Ok {
 			outcome = bind
 			return
 		}
-		outcome = write_row(
-			database,
-			"UPDATE accounts SET password_hash=? WHERE id=?;",
-			{hashed, proof.account_id},
-		)
+
+		outcome = write_row(database, "UPDATE accounts SET password_hash=? WHERE id=?;", {hashed, proof.account_id})
 	case "delete":
 		outcome = write_row(
 			database,
@@ -65,15 +66,19 @@ mutate_account :: proc(
 	// The credential revocation below also invalidates outstanding login links.
 	case "unlink":
 		provider, bind := one_text(value)
+
 		if bind.kind != .Ok {
 			outcome = bind
 			return
 		}
+
 		account, _, read := find_account_by_id(database, proof.account_id)
+
 		if read.kind != .Ok {
 			outcome = read
 			return
 		}
+
 		remaining: i64
 		_, outcome = fetch(
 			database,
@@ -83,12 +88,15 @@ mutate_account :: proc(
 			decode_count,
 		)
 		if outcome.kind != .Ok do return
+
 		if account.password_hash == "" && remaining == 0 {
 			outcome = {
 				kind = .Conflict,
 			}
+
 			return
 		}
+
 		outcome = write_row(
 			database,
 			"DELETE FROM identities WHERE account_id=? AND provider=?;",
@@ -110,6 +118,7 @@ mutate_account :: proc(
 decode_count :: proc(stmt: ^db.SQLite_Statement, output: ^i64) -> db.Database_Error {
 	value, err := db.column_int(stmt, 0)
 	output^ = value
+
 	return err
 }
 
@@ -135,6 +144,7 @@ create_password_account :: proc(
 		outcome = {
 			kind = .Conflict,
 		}
+
 		return
 	}
 
@@ -142,12 +152,12 @@ create_password_account :: proc(
 	if outcome.kind != .Ok do return
 	account_id, outcome = insert_account(database, user_id, email, password_hash, now)
 	if outcome.kind != .Ok {
-		if constraint_text(outcome, "accounts.email") ||
-		   constraint_text(outcome, "accounts.user_id") {
+		if constraint_text(outcome, "accounts.email") || constraint_text(outcome, "accounts.user_id") {
 			outcome = {
 				kind = .Conflict,
 			}
 		}
+
 		return
 	}
 	outcome = commit(database)
@@ -179,14 +189,7 @@ find_account_by_email :: proc(
 	return
 }
 
-find_account_by_id :: proc(
-	database: ^db.SQLite_DB,
-	id: i64,
-) -> (
-	account: Account_Row,
-	found: bool,
-	outcome: Outcome,
-) {
+find_account_by_id :: proc(database: ^db.SQLite_DB, id: i64) -> (account: Account_Row, found: bool, outcome: Outcome) {
 	found, outcome = fetch(
 		database,
 		"SELECT id, user_id, email, password_hash, COALESCE(email_verified_at,0) FROM accounts WHERE id = ?;",
@@ -194,6 +197,7 @@ find_account_by_id :: proc(
 		&account,
 		decode_account,
 	)
+
 	return
 }
 
@@ -201,12 +205,14 @@ insert_user :: proc(database: ^db.SQLite_DB, now: i64) -> (id: i64, outcome: Out
 	outcome = write_row(database, "INSERT INTO users (created_at) VALUES (?);", {now})
 	if outcome.kind != .Ok do return
 	id = db.last_insert_rowid(database)
+
 	if id == 0 {
 		outcome = {
 			kind = .Failed,
 			err  = db.make_error(.Execution_Failed, "Could not read the new user id"),
 		}
 	}
+
 	return
 }
 
@@ -267,25 +273,21 @@ decode_account :: proc(statement: ^db.SQLite_Statement, row: ^Account_Row) -> db
 	return {}
 }
 
-account_providers :: proc(
-	database: ^db.SQLite_DB,
-	id: i64,
-) -> (
-	result: [Provider]bool,
-	outcome: Outcome,
-) {
+account_providers :: proc(database: ^db.SQLite_DB, id: i64) -> (result: [Provider]bool, outcome: Outcome) {
 	names, error := db.query_many(
 		database,
 		"SELECT DISTINCT provider FROM identities WHERE account_id=?;",
 		{id},
 		decode_provider_name,
 	)
+
 	if error.kind != .None {
 		return {}, {kind = .Failed, err = error}
 	}
 
 	for name in names {
 		provider, known := core.provider_from_name(name)
+
 		if known {
 			result[provider] = true
 		}
@@ -297,24 +299,21 @@ account_providers :: proc(
 decode_provider_name :: proc(statement: ^db.SQLite_Statement, name: ^string) -> db.Database_Error {
 	text, error := db.column_text(statement, 0, context.temp_allocator)
 	name^ = text
+
 	return error
 }
-list_sessions :: proc(
-	database: ^db.SQLite_DB,
-	input: core.List_Sessions_Input,
-) -> (
-	[]Active_Session,
-	Outcome,
-) {
+list_sessions :: proc(database: ^db.SQLite_DB, input: core.List_Sessions_Input) -> ([]Active_Session, Outcome) {
 	rows, error := db.query_many(
 		database,
 		"SELECT id,created_at,last_seen_at,expires_at,id=? FROM sessions WHERE account_id=? AND expires_at>? AND last_seen_at>? ORDER BY last_seen_at DESC LIMIT 100;",
 		{input.current_id, input.account_id, input.now, input.now - SESSION_IDLE_SECONDS},
 		decode_active_session,
 	)
+
 	if error.kind != .None {
 		return nil, {kind = .Failed, err = error}
 	}
+
 	return rows, {}
 }
 
@@ -344,8 +343,10 @@ issue_email_token :: proc(
 			outcome = {
 				kind = .Not_Found,
 			}
+
 			return
 		}
+
 		outcome = check_proof(database, proof, now)
 		if outcome.kind != .Ok do return
 	}
@@ -375,6 +376,7 @@ issue_email_token :: proc(
 			kind = .Failed,
 			err  = db.make_error(.Allocation_Failed, "Could not generate email token"),
 		}
+
 		return
 	}
 	hash, hashed := one_text(token_hash(raw))
@@ -414,6 +416,7 @@ revoke_account_credentials :: proc(database: ^db.SQLite_DB, account_id: i64) -> 
 		outcome := write_row(database, sql, {account_id})
 		if outcome.kind != .Ok do return outcome
 	}
+
 	return {}
 }
 
@@ -451,6 +454,7 @@ redeem_email_token :: proc(
 		outcome = {
 			kind = .Not_Found,
 		}
+
 		return
 	}
 	account, account_found, read := find_account_by_id(database, row.account_id)
@@ -462,50 +466,52 @@ redeem_email_token :: proc(
 		outcome = {
 			kind = .Not_Found,
 		}
+
 		return
 	}
 	outcome = write_row(database, "DELETE FROM email_tokens WHERE id=?;", {row.id})
 	if outcome.kind != .Ok do return
 	if purpose == "email_change" {
 		email, email_bind := one_text(row.email)
+
 		if email_bind.kind != .Ok {
 			outcome = email_bind
 			return
 		}
+
 		outcome = write_row(
 			database,
 			"UPDATE accounts SET email=?,email_verified_at=? WHERE id=?;",
 			{email, now, row.account_id},
 		)
+
 		if constraint_text(outcome, "accounts.email") do outcome = {
 			kind = .Conflict,
 		}
+
 		if outcome.kind != .Ok do return
 		outcome = revoke_account_credentials(database, row.account_id)
 	} else {
-		outcome = write_row(
-			database,
-			"UPDATE accounts SET email_verified_at=? WHERE id=?;",
-			{now, row.account_id},
-		)
+		outcome = write_row(database, "UPDATE accounts SET email_verified_at=? WHERE id=?;", {now, row.account_id})
 		if outcome.kind != .Ok do return
+
 		if purpose == "reset" {
 			if password_hash == "" {
 				outcome = {
 					kind = .Not_Found,
 				}
+
 				return
 			}
+
 			hashed, hash_bind := one_text(password_hash)
+
 			if hash_bind.kind != .Ok {
 				outcome = hash_bind
 				return
 			}
-			outcome = write_row(
-				database,
-				"UPDATE accounts SET password_hash=? WHERE id=?;",
-				{hashed, row.account_id},
-			)
+
+			outcome = write_row(database, "UPDATE accounts SET password_hash=? WHERE id=?;", {hashed, row.account_id})
 			if outcome.kind != .Ok do return
 			outcome = revoke_account_credentials(database, row.account_id)
 		} else if purpose == "magic" {
@@ -518,10 +524,7 @@ redeem_email_token :: proc(
 	return
 }
 
-decode_email_token :: proc(
-	stmt: ^db.SQLite_Statement,
-	row: ^Email_Token_Row,
-) -> db.Database_Error {
+decode_email_token :: proc(stmt: ^db.SQLite_Statement, row: ^Email_Token_Row) -> db.Database_Error {
 	id, e1 := db.column_int(stmt, 0)
 	if e1.kind != .None do return e1
 	account, e2 := db.column_int(stmt, 1)
@@ -539,5 +542,6 @@ decode_email_token :: proc(
 		expires_at = expires,
 		created_at = created,
 	}
+
 	return {}
 }

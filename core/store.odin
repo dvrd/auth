@@ -130,46 +130,11 @@ Store :: struct {
 	ops:  ^Store_Ops,
 }
 Store_Ops :: struct {
-	create_password_account: proc(
-		_: rawptr,
-		_: Store_Context,
-		_: Create_Account_Input,
-	) -> (
-		i64,
-		i64,
-		Store_Outcome,
-	),
-	find_account_by_email:   proc(
-		_: rawptr,
-		_: Store_Context,
-		_: string,
-	) -> (
-		Account_Row,
-		bool,
-		Store_Outcome,
-	),
-	find_account_by_id:      proc(
-		_: rawptr,
-		_: Store_Context,
-		_: i64,
-	) -> (
-		Account_Row,
-		bool,
-		Store_Outcome,
-	),
-	account_providers:       proc(
-		_: rawptr,
-		_: Store_Context,
-		_: i64,
-	) -> (
-		[Provider]bool,
-		Store_Outcome,
-	),
-	mutate_account:          proc(
-		_: rawptr,
-		_: Store_Context,
-		_: Mutate_Account_Input,
-	) -> Store_Outcome,
+	create_password_account: proc(_: rawptr, _: Store_Context, _: Create_Account_Input) -> (i64, i64, Store_Outcome),
+	find_account_by_email:   proc(_: rawptr, _: Store_Context, _: string) -> (Account_Row, bool, Store_Outcome),
+	find_account_by_id:      proc(_: rawptr, _: Store_Context, _: i64) -> (Account_Row, bool, Store_Outcome),
+	account_providers:       proc(_: rawptr, _: Store_Context, _: i64) -> ([Provider]bool, Store_Outcome),
+	mutate_account:          proc(_: rawptr, _: Store_Context, _: Mutate_Account_Input) -> Store_Outcome,
 	create_session:          proc(
 		_: rawptr,
 		_: Store_Context,
@@ -188,11 +153,7 @@ Store_Ops :: struct {
 		bool,
 		Store_Outcome,
 	),
-	delete_session:          proc(
-		_: rawptr,
-		_: Store_Context,
-		_: Delete_Session_Input,
-	) -> Store_Outcome,
+	delete_session:          proc(_: rawptr, _: Store_Context, _: Delete_Session_Input) -> Store_Outcome,
 	list_sessions:           proc(
 		_: rawptr,
 		_: Store_Context,
@@ -201,19 +162,8 @@ Store_Ops :: struct {
 		[]Active_Session,
 		Store_Outcome,
 	),
-	revoke_owned_session:    proc(
-		_: rawptr,
-		_: Store_Context,
-		_: Revoke_Session_Input,
-	) -> Store_Outcome,
-	issue_email_token:       proc(
-		_: rawptr,
-		_: Store_Context,
-		_: Issue_Token_Input,
-	) -> (
-		string,
-		Store_Outcome,
-	),
+	revoke_owned_session:    proc(_: rawptr, _: Store_Context, _: Revoke_Session_Input) -> Store_Outcome,
+	issue_email_token:       proc(_: rawptr, _: Store_Context, _: Issue_Token_Input) -> (string, Store_Outcome),
 	redeem_email_token:      proc(
 		_: rawptr,
 		_: Store_Context,
@@ -223,20 +173,8 @@ Store_Ops :: struct {
 		string,
 		Store_Outcome,
 	),
-	save_transaction:        proc(
-		_: rawptr,
-		_: Store_Context,
-		_: Save_Transaction_Input,
-	) -> Store_Outcome,
-	load_transaction:        proc(
-		_: rawptr,
-		_: Store_Context,
-		_: string,
-	) -> (
-		Transaction_Row,
-		bool,
-		Store_Outcome,
-	),
+	save_transaction:        proc(_: rawptr, _: Store_Context, _: Save_Transaction_Input) -> Store_Outcome,
+	load_transaction:        proc(_: rawptr, _: Store_Context, _: string) -> (Transaction_Row, bool, Store_Outcome),
 	delete_transaction:      proc(_: rawptr, _: Store_Context, _: string) -> Store_Outcome,
 	complete_provider_login: proc(
 		_: rawptr,
@@ -269,6 +207,7 @@ store_valid :: proc(s: Store) -> bool {
 	if s.ops == nil {
 		return false
 	}
+
 	return(
 		s.ops.create_password_account != nil &&
 		s.ops.find_account_by_email != nil &&

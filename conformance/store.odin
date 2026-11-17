@@ -27,7 +27,11 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 	assert(read.kind == .Ok && found && account.user_id == user)
 	providers, pread := ops.account_providers(data, scope, id)
 	assert(pread.kind == .Ok)
-	for present in providers {testing.expect(t, !present)}
+
+	for present in providers {
+		testing.expect(t, !present)
+	}
+
 	first, token, created := ops.create_session(
 		data,
 		scope,
@@ -49,11 +53,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		token_hash    = hash,
 		password_hash = "fixture-hash",
 	}
-	rows, list := ops.list_sessions(
-		data,
-		scope,
-		{account_id = id, current_id = first.id, now = now},
-	)
+
+	rows, list := ops.list_sessions(data, scope, {account_id = id, current_id = first.id, now = now})
 	assert(list.kind == .Ok && len(rows) == 2)
 	testing.expect_value(
 		t,
@@ -66,11 +67,7 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		{account_id = id, email = account.email, purpose = .Verify, now = now},
 	)
 	assert(issued.kind == .Ok && raw != "")
-	_, _, redeemed := ops.redeem_email_token(
-		data,
-		scope,
-		{raw = raw, purpose = .Verify, now = now},
-	)
+	_, _, redeemed := ops.redeem_email_token(data, scope, {raw = raw, purpose = .Verify, now = now})
 	testing.expect_value(t, redeemed.kind, .Ok)
 	_, _, twice := ops.redeem_email_token(data, scope, {raw = raw, purpose = .Verify, now = now})
 	testing.expect_value(t, twice.kind, .Not_Found)
@@ -169,11 +166,7 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 	testing.expect_value(t, linked_twice.kind, .Not_Found)
 	providers, pread = ops.account_providers(data, scope, id)
 	assert(pread.kind == .Ok && providers[.GitHub])
-	testing.expect_value(
-		t,
-		ops.delete_session(data, scope, {id = first.id, now = now, token_hash = hash}).kind,
-		.Ok,
-	)
+	testing.expect_value(t, ops.delete_session(data, scope, {id = first.id, now = now, token_hash = hash}).kind, .Ok)
 	third, third_token, third_result := ops.create_session(
 		data,
 		scope,
@@ -186,6 +179,7 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		token_hash    = auth.token_hash(third_token, scope.allocator),
 		password_hash = "fixture-hash",
 	}
+
 	testing.expect_value(
 		t,
 		ops.mutate_account(data, scope, {proof = proof, action = .Logout_All, now = now}).kind,

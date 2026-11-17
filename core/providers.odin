@@ -89,26 +89,16 @@ exchange :: proc(
 	case .GitHub:
 		identity, ok = github_identity(service, call, response)
 	case .Twitter:
-		identity, ok = bearer_identity(
-			service,
-			call,
-			response,
-			"https://api.twitter.com/2/users/me",
-			twitter_identity,
-		)
+		identity, ok = bearer_identity(service, call, response, "https://api.twitter.com/2/users/me", twitter_identity)
 	}
 	return
 }
 
-token_form :: proc(
-	config: ^Config,
-	provider: Provider,
-	code, verifier: string,
-	allocator: mem.Allocator,
-) -> string {
+token_form :: proc(config: ^Config, provider: Provider, code, verifier: string, allocator: mem.Allocator) -> string {
 	client := config.providers[provider]
 	secret := ""
 	if provider != .Twitter do secret = fmt.aprintf("&client_secret=%s", escape_query(client.client_secret, allocator), allocator = allocator)
+
 	return fmt.aprintf(
 		"grant_type=authorization_code&code=%s&redirect_uri=%s&client_id=%s%s&code_verifier=%s",
 		escape_query(code, allocator),
@@ -124,6 +114,7 @@ basic_authorization :: proc(client_id, client_secret: string, allocator: mem.All
 	raw := fmt.aprintf("%s:%s", client_id, client_secret, allocator = allocator)
 	encoded, err := base64.encode(transmute([]byte)raw, base64.ENC_TABLE, allocator)
 	if err != nil do return ""
+
 	return fmt.aprintf("Basic %s", encoded, allocator = allocator)
 }
 
@@ -155,19 +146,14 @@ bearer_identity :: proc(
 	return read(response, allocator)
 }
 
-google_identity :: proc(
-	data: []byte,
-	allocator: mem.Allocator,
-) -> (
-	identity: Upstream_Identity,
-	ok: bool,
-) {
+google_identity :: proc(data: []byte, allocator: mem.Allocator) -> (identity: Upstream_Identity, ok: bool) {
 	object, parsed := json_object(data, allocator)
 	if !parsed do return
 	identity.subject, ok = json_string(object["sub"])
 	if !ok do return
 	email, _ := json_string(object["email"])
 	verified, _ := json_bool(object["email_verified"])
+
 	if verified {
 		identity.email, identity.verified = normalize_email(email, allocator)
 	}
@@ -175,18 +161,13 @@ google_identity :: proc(
 	return
 }
 
-twitter_identity :: proc(
-	data: []byte,
-	allocator: mem.Allocator,
-) -> (
-	identity: Upstream_Identity,
-	ok: bool,
-) {
+twitter_identity :: proc(data: []byte, allocator: mem.Allocator) -> (identity: Upstream_Identity, ok: bool) {
 	object, parsed := json_object(data, allocator)
 	if !parsed do return
 	user, is_object := object["data"].(json.Object)
 	if !is_object do return
 	identity.subject, ok = json_string(user["id"])
+
 	return
 }
 
@@ -236,17 +217,12 @@ github_identity :: proc(
 	return
 }
 
-github_primary_email :: proc(
-	data: []byte,
-	allocator: mem.Allocator,
-) -> (
-	email: string,
-	verified: bool,
-) {
+github_primary_email :: proc(data: []byte, allocator: mem.Allocator) -> (email: string, verified: bool) {
 	value, err := json.parse(data, .JSON, true, allocator)
 	if err != nil do return
 	list, is_array := value.(json.Array)
 	if !is_array do return
+
 	for item in list {
 		object, is_object := item.(json.Object)
 		if !is_object do continue
@@ -259,13 +235,14 @@ github_primary_email :: proc(
 		if !email_ok do continue
 		return normalized, true
 	}
+
 	return
 }
-
 
 json_string_field :: proc(data: []byte, key: string, allocator: mem.Allocator) -> (string, bool) {
 	object, ok := json_object(data, allocator)
 	if !ok do return "", false
+
 	return json_string(object[key])
 }
 
@@ -273,12 +250,14 @@ json_object :: proc(data: []byte, allocator: mem.Allocator) -> (json.Object, boo
 	value, err := json.parse(data, .JSON, true, allocator)
 	if err != .None do return {}, false
 	object, ok := value.(json.Object)
+
 	return object, ok
 }
 
 json_string :: proc(value: json.Value) -> (string, bool) {
 	text, ok := value.(json.String)
 	if !ok || text == "" do return "", false
+
 	return string(text), true
 }
 
@@ -291,6 +270,7 @@ json_bool :: proc(value: json.Value) -> (bool, bool) {
 	case json.Null, json.Integer, json.Float, json.Array, json.Object:
 		return false, false
 	}
+
 	return false, false
 }
 
@@ -304,6 +284,7 @@ json_i64 :: proc(value: json.Value) -> (i64, bool) {
 	case json.Null, json.Boolean, json.String, json.Array, json.Object:
 		return 0, false
 	}
+
 	return 0, false
 }
 
@@ -318,6 +299,7 @@ authorize_host :: proc(provider: Provider) -> string {
 	case .Twitter:
 		return "twitter.com/i/oauth2/authorize"
 	}
+
 	return ""
 }
 
@@ -332,6 +314,7 @@ token_url :: proc(provider: Provider) -> string {
 	case .Twitter:
 		return "https://api.twitter.com/2/oauth2/token"
 	}
+
 	return ""
 }
 
@@ -342,6 +325,7 @@ is_unreserved :: proc(character: rune) -> bool {
 	case '-', '.', '_', '~':
 		return true
 	}
+
 	return is_alphanumeric(character)
 }
 
@@ -351,18 +335,22 @@ escape_query :: proc(value: string, allocator: mem.Allocator) -> string {
 	if err != nil do return ""
 	digits := "0123456789ABCDEF"
 	used := 0
+
 	for i in 0 ..< len(value) {
 		character := value[i]
+
 		if is_unreserved(rune(character)) {
 			encoded[used] = character
 			used += 1
 			continue
 		}
+
 		encoded[used] = '%'
 		encoded[used + 1] = digits[character >> 4]
 		encoded[used + 2] = digits[character & 0xf]
 		used += 3
 	}
+
 	return string(encoded[:used])
 }
 
@@ -377,6 +365,7 @@ provider_scope :: proc(provider: Provider) -> string {
 	case .Twitter:
 		return "users.read"
 	}
+
 	return ""
 }
 
@@ -424,13 +413,7 @@ provider_http :: proc(
 }
 
 Authorize_Input :: struct {
-	response_type,
-	client_id,
-	redirect_uri,
-	state,
-	code_challenge,
-	code_challenge_method,
-	provider: string,
+	response_type, client_id, redirect_uri, state, code_challenge, code_challenge_method, provider: string,
 }
 Authorize_Result :: struct {
 	location, cookie, redirect_uri, state: string,
@@ -450,33 +433,34 @@ Identity_Link_Input :: struct {
 	account_id:                             i64,
 	state, cookie, session_token, password: string,
 }
-begin_authorization :: proc(
-	s: ^Service,
-	c: Call,
-	i: Authorize_Input,
-) -> (
-	r: Authorize_Result,
-	e: Failure,
-) {
+begin_authorization :: proc(s: ^Service, c: Call, i: Authorize_Input) -> (r: Authorize_Result, e: Failure) {
 	if f := admit(s, c, true); f.kind != .None {
 		return {}, f
 	}
+
 	cfg := s.config
+
 	if cfg.public_origin == "" || cfg.client_id == "" {
 		return {}, {kind = .Missing_Dependency, code = "server_error"}
 	}
+
 	redirect_ok := redirect_allowed(cfg, i.redirect_uri)
+
 	if redirect_ok {
 		r.redirect_uri = i.redirect_uri
 		r.state = i.state
 	}
+
 	p, ready := provider_ready(cfg, i.provider)
+
 	if i.provider != "" && !ready {
 		return r, {kind = .Not_Found, code = "not_found"}
 	}
+
 	if i.response_type != "" && i.response_type != "code" {
 		return r, {kind = .Invalid_Input, code = "unsupported_response_type"}
 	}
+
 	if i.response_type != "code" ||
 	   !ready ||
 	   i.client_id != cfg.client_id ||
@@ -486,11 +470,14 @@ begin_authorization :: proc(
 	   !challenge_ok_value(i.code_challenge) {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	raw, ok := random_token(c.allocator)
 	verifier, vok := random_token(c.allocator)
+
 	if !ok || !vok {
 		return r, {kind = .Store_Failed, code = "server_error"}
 	}
+
 	o := s.store.ops.save_transaction(
 		s.store.data,
 		store_context(s, c),
@@ -504,81 +491,93 @@ begin_authorization :: proc(
 			expires_at = current_time(s) + OAUTH_SECONDS,
 		},
 	)
+
 	if o.kind != .Ok {
 		return r, store_failure(o)
 	}
-	r.location = authorize_location(
-		cfg,
-		p,
-		raw,
-		code_challenge(verifier, c.allocator),
-		c.allocator,
-	)
+
+	r.location = authorize_location(cfg, p, raw, code_challenge(verifier, c.allocator), c.allocator)
+
 	if !header_safe(r.location) {
 		return r, {kind = .Store_Failed, code = "server_error"}
 	}
+
 	r.cookie = raw
+
 	return r, {}
 }
-complete_authorization :: proc(
-	s: ^Service,
-	c: Call,
-	i: Callback_Input,
-) -> (
-	r: Callback_Result,
-	e: Failure,
-) {
+complete_authorization :: proc(s: ^Service, c: Call, i: Callback_Input) -> (r: Callback_Result, e: Failure) {
 	if f := admit(s, c, true); f.kind != .None {
 		return {}, f
 	}
+
 	p, ready := provider_ready(s.config, i.provider)
+
 	if !ready {
 		return {}, {kind = .Not_Found, code = "not_found"}
 	}
+
 	if i.cookie == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	hash := token_hash(i.cookie, c.allocator)
 	row, found, o := s.store.ops.load_transaction(s.store.data, store_context(s, c), hash)
+
 	if o.kind != .Ok {
 		return {}, store_failure(o)
 	}
+
 	if !found {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	r.transaction = row
 	r.cookie = i.cookie
+
 	if i.state != i.cookie {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	if row.expires_at <= current_time(s) {
 		removed := s.store.ops.delete_transaction(s.store.data, store_context(s, c), hash)
+
 		if removed.kind != .Ok {
 			return {}, store_failure(removed)
 		}
+
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	if row.provider != provider_name(p) {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	if i.upstream_error != "" || i.code == "" {
 		removed := s.store.ops.delete_transaction(s.store.data, store_context(s, c), hash)
+
 		if removed.kind != .Ok {
 			return {}, store_failure(removed)
 		}
+
 		return r,
 			Failure{kind = .Provider_Failed, code = "server_error"} if \
 				i.upstream_error != "" else \
 				Failure{kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	identity, ok := exchange(s, c, p, i.code, row.verifier, hash)
+
 	if !ok {
 		removed := s.store.ops.delete_transaction(s.store.data, store_context(s, c), hash)
+
 		if removed.kind == .Failed {
 			return {}, store_failure(removed)
 		}
+
 		return r, {kind = .Provider_Failed, code = "server_error"}
 	}
+
 	result, done := s.store.ops.complete_provider_login(
 		s.store.data,
 		store_context(s, c),
@@ -593,35 +592,36 @@ complete_authorization :: proc(
 			now = current_time(s),
 		},
 	)
+
 	if done.kind == .Failed {
 		return r, store_failure(done)
 	}
+
 	if done.kind != .Ok || result.kind == .Missing {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	r.login = result
+
 	return r, {}
 }
-redeem_authorization :: proc(
-	s: ^Service,
-	c: Call,
-	i: Authorization_Input,
-) -> (
-	Session_Result,
-	Failure,
-) {
+redeem_authorization :: proc(s: ^Service, c: Call, i: Authorization_Input) -> (Session_Result, Failure) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
 	}
+
 	if i.grant_type != "authorization_code" {
 		return {}, {kind = .Invalid_Input, code = "unsupported_grant_type"}
 	}
+
 	if i.code == "" || i.redirect_uri == "" || i.client_id == "" || i.verifier == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	if i.client_id != s.config.client_id || s.config.client_id == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_client"}
 	}
+
 	row, token, o := s.store.ops.redeem_authorization(
 		s.store.data,
 		store_context(s, c),
@@ -633,41 +633,48 @@ redeem_authorization :: proc(
 			now = current_time(s),
 		},
 	)
+
 	if o.kind == .Not_Found {
 		return {}, {kind = .Invalid_Input, code = "invalid_grant"}
 	}
+
 	if o.kind != .Ok {
 		return {}, store_failure(o)
 	}
+
 	return {session = row, token = token}, {}
 }
 link_identity :: proc(s: ^Service, c: Call, i: Identity_Link_Input) -> (Attach_Result, Failure) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
 	}
+
 	if i.account_id <= 0 || i.state == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
 	}
+
 	if i.cookie == "" {
 		return {}, {kind = .Not_Found, code = "not_found"}
 	}
+
 	open := i.password != ""
 	p: Account_Proof
+
 	if open {
-		a, found, o := s.store.ops.find_account_by_id(
-			s.store.data,
-			store_context(s, c),
-			i.account_id,
-		)
+		a, found, o := s.store.ops.find_account_by_id(s.store.data, store_context(s, c), i.account_id)
+
 		if o.kind != .Ok {
 			return {}, store_failure(o)
 		}
+
 		if !found {
 			return {}, {kind = .Not_Found, code = "not_found"}
 		}
+
 		if !check_password(i.password, a.password_hash, c.allocator) {
 			return {}, {kind = .Unauthorized, code = "invalid_credentials"}
 		}
+
 		p = {
 			account_id    = a.id,
 			password_hash = a.password_hash,
@@ -675,13 +682,16 @@ link_identity :: proc(s: ^Service, c: Call, i: Identity_Link_Input) -> (Attach_R
 	} else {
 		e: Failure
 		p, e = proof_for(s, c, i.session_token, "", false)
+
 		if e.kind != .None {
 			return {}, e
 		}
+
 		if p.account_id != i.account_id {
 			return {}, {kind = .Unauthorized, code = "invalid_credentials"}
 		}
 	}
+
 	r, o := s.store.ops.attach_identity(
 		s.store.data,
 		store_context(s, c),
@@ -694,14 +704,18 @@ link_identity :: proc(s: ^Service, c: Call, i: Identity_Link_Input) -> (Attach_R
 			proof = p,
 		},
 	)
+
 	if o.kind == .Not_Found {
 		return {}, {kind = .Not_Found, code = "not_found"}
 	}
+
 	if o.kind == .Conflict {
 		return {}, {kind = .Conflict, code = "identity_exists"}
 	}
+
 	if o.kind != .Ok {
 		return {}, store_failure(o)
 	}
+
 	return r, {}
 }

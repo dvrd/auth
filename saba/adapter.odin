@@ -16,15 +16,13 @@ handles :: proc(request: ^server.Request) -> bool {
 	if request == nil {
 		return false
 	}
+
 	_, ok := mapping.match(request.method, request.path)
+
 	return ok
 }
 // Service and all of its host-owned dependencies outlive active requests.
-handler :: proc(
-	data: rawptr,
-	conn: ^server.Connection,
-	request: ^server.Request,
-) -> server.Response {
+handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	return handle(cast(^core.Service)data, conn, request)
 }
 
@@ -34,13 +32,10 @@ Adapter :: struct {
 	identity: Identity_Resolver,
 }
 
-adapter_handler :: proc(
-	data: rawptr,
-	conn: ^server.Connection,
-	request: ^server.Request,
-) -> server.Response {
+adapter_handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	adapter := cast(^Adapter)data
 	if adapter == nil do return {status = .Internal_Server_Error}
+
 	return handle(adapter.service, conn, request, adapter.identity)
 }
 
@@ -109,14 +104,7 @@ resolve_identity :: proc(
 // A nil callback selects the socket peer. False rejects the request before auth.
 Identity_Resolver :: struct {
 	data:    rawptr,
-	resolve: proc(
-		data: rawptr,
-		peer: net.Address,
-		headers: []server.Header,
-	) -> (
-		net.Address,
-		bool,
-	),
+	resolve: proc(data: rawptr, peer: net.Address, headers: []server.Header) -> (net.Address, bool),
 }
 
 Proxy_Range :: struct {
@@ -146,10 +134,12 @@ is_hex_digit :: proc(c: rune) -> bool {
 @(private)
 short_decimal :: proc(text: string) -> (value: int, ok: bool) {
 	if len(text) == 0 || len(text) > 3 || (len(text) > 1 && text[0] == '0') do return
+
 	for c in text {
 		if !is_digit(c) do return 0, false
 		value = value * 10 + int(c - '0')
 	}
+
 	return value, true
 }
 
@@ -158,19 +148,24 @@ short_decimal :: proc(text: string) -> (value: int, ok: bool) {
 @(private)
 ip_literal :: proc(text: string) -> (net.Address, bool) {
 	if len(text) == 0 || len(text) > 45 do return nil, false
+
 	if strings.contains(text, ":") {
 		for c in text {
 			if !is_hex_digit(c) && c != ':' && c != '.' do return nil, false
 		}
+
 		if strings.contains(text, ".") {
 			_, ok := ip_literal(text[strings.last_index(text, ":") + 1:])
 			if !ok do return nil, false
 		}
+
 		address, ok := net.parse_ip6_address(text)
 		return address, ok
 	}
+
 	address: net.IP4_Address
 	remaining := text
+
 	for i in 0 ..< 4 {
 		end := strings.index(remaining, ".")
 		if (i < 3 && end < 0) || (i == 3 && end >= 0) do return nil, false
@@ -181,21 +176,17 @@ ip_literal :: proc(text: string) -> (net.Address, bool) {
 		address[i] = u8(n)
 		if end >= 0 do remaining = remaining[end + 1:]
 	}
+
 	return address, true
 }
 
 @(private)
 canonical_address :: proc(address: net.Address) -> net.Address {
 	if v6, ok := address.(net.IP6_Address);
-	   ok &&
-	   v6[0] == 0 &&
-	   v6[1] == 0 &&
-	   v6[2] == 0 &&
-	   v6[3] == 0 &&
-	   v6[4] == 0 &&
-	   v6[5] == 0xffff {
+	   ok && v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff {
 		return net.IP4_Address{u8(u16(v6[6]) >> 8), u8(v6[6]), u8(u16(v6[7]) >> 8), u8(v6[7])}
 	}
+
 	return address
 }
 
@@ -211,12 +202,14 @@ parse_proxy_range :: proc(cidr: string) -> (Proxy_Range, bool) {
 	if _, v6 := address.(net.IP6_Address); v6 do maximum = 128
 	if bits > maximum do return {}, false
 	normalized := canonical_address(address)
+
 	if maximum == 128 {
 		if _, v4 := normalized.(net.IP4_Address); v4 {
 			if bits < 96 do return {}, false
 			bits -= 96
 		}
 	}
+
 	return {normalized, bits}, true
 }
 
@@ -229,8 +222,10 @@ proxy_policy_valid :: proc(policy: ^Trusted_Proxy_Policy) -> bool {
 	   policy.max_bytes > MAX_FORWARDED_BYTES {
 		return false
 	}
+
 	for item in policy.ranges {
 		maximum := 0
+
 		switch _ in item.address {
 		case net.IP4_Address:
 			maximum = 32
@@ -239,10 +234,12 @@ proxy_policy_valid :: proc(policy: ^Trusted_Proxy_Policy) -> bool {
 		case:
 			return false
 		}
+
 		if item.bits < 0 || item.bits > maximum do return false
 		// Configure mapped CIDRs through parse_proxy_range so widths are canonical.
 		if canonical_address(item.address) != item.address do return false
 	}
+
 	return true
 }
 
@@ -252,6 +249,7 @@ proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	case net.IP4_Address:
 		candidate, ok := address.(net.IP4_Address)
 		if !ok do return false
+
 		for i in 0 ..< 4 {
 			width := clamp(item.bits - i * 8, 0, 8)
 			mask := u8(u32(0xff) << u32(8 - width))
@@ -260,25 +258,32 @@ proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	case net.IP6_Address:
 		candidate, ok := address.(net.IP6_Address)
 		if !ok do return false
+
 		for i in 0 ..< 8 {
 			width := clamp(item.bits - i * 16, 0, 16)
 			mask := u16(u32(0xffff) << u32(16 - width))
 			if u16(candidate[i]) & mask != u16(network[i]) & mask do return false
 		}
+
 	case:
 		return false
 	}
+
 	return true
 }
 
 @(private)
 is_trusted_proxy :: proc(policy: ^Trusted_Proxy_Policy, address: net.Address) -> bool {
-	for item in policy.ranges {if proxy_contains(item, address) do return true}
+	for item in policy.ranges {
+		if proxy_contains(item, address) do return true
+	}
+
 	return false
 }
 
 trusted_proxy_resolver :: proc(policy: ^Trusted_Proxy_Policy) -> (Identity_Resolver, bool) {
 	if !proxy_policy_valid(policy) do return {}, false
+
 	return {policy, resolve_trusted_proxy}, true
 }
 
@@ -287,14 +292,7 @@ trusted_proxy_resolver :: proc(policy: ^Trusted_Proxy_Policy) -> (Identity_Resol
 // hops. An untrusted socket peer bypasses headers entirely. Missing XFF falls
 // back to that peer; malformed/oversized XFF from trusted peers fails closed.
 @(private)
-resolve_trusted_proxy :: proc(
-	data: rawptr,
-	peer: net.Address,
-	headers: []server.Header,
-) -> (
-	net.Address,
-	bool,
-) {
+resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []server.Header) -> (net.Address, bool) {
 	policy := cast(^Trusted_Proxy_Policy)data
 	if !proxy_policy_valid(policy) do return nil, false
 	selected := canonical_address(peer)
@@ -306,11 +304,13 @@ resolve_trusted_proxy :: proc(
 	addresses: [MAX_FORWARDED_HOPS]net.Address
 	count, bytes := 0, 0
 	if len(headers) > 128 do return nil, false
+
 	for field in headers {
 		if !strings.equal_fold(field.name, "X-Forwarded-For") do continue
 		if len(field.value) > max_bytes - bytes do return nil, false
 		bytes += len(field.value)
 		remaining := field.value
+
 		for {
 			end := strings.index(remaining, ",")
 			part := remaining
@@ -324,9 +324,11 @@ resolve_trusted_proxy :: proc(
 			remaining = remaining[end + 1:]
 		}
 	}
+
 	for i := count - 1; i >= 0; i -= 1 {
 		if !is_trusted_proxy(policy, selected) do break
 		selected = addresses[i]
 	}
+
 	return selected, true
 }

@@ -32,30 +32,27 @@ revoke_owned_session :: proc(
 		outcome = {
 			kind = .Not_Found,
 		}
+
 		return
 	}
-	outcome = write_row(
-		database,
-		"DELETE FROM sessions WHERE id=? AND account_id=?;",
-		{id, proof.account_id},
-	)
+	outcome = write_row(database, "DELETE FROM sessions WHERE id=? AND account_id=?;", {id, proof.account_id})
 	if outcome.kind != .Ok do return
 	outcome = commit(database)
 	committed = true // commit releases the transaction lock on both outcomes.
 	return
 }
 
-decode_active_session :: proc(
-	stmt: ^db.SQLite_Statement,
-	output: ^Active_Session,
-) -> db.Database_Error {
+decode_active_session :: proc(stmt: ^db.SQLite_Statement, output: ^Active_Session) -> db.Database_Error {
 	values: [5]i64
+
 	for &value, index in values {
 		read, error := db.column_int(stmt, index)
 		if error.kind != .None do return error
 		value = read
 	}
+
 	output^ = {fmt.tprintf("%d", values[0]), values[1], values[2], values[3], values[4] != 0}
+
 	return {}
 }
 
@@ -81,12 +78,18 @@ create_session :: proc(
 	}
 
 	if !found {
-		outcome = {kind = .Not_Found}
+		outcome = {
+			kind = .Not_Found,
+		}
+
 		return
 	}
 
 	if password_snapshot != "" && !bytes_equal(account.password_hash, password_snapshot) {
-		outcome = {kind = .Not_Found}
+		outcome = {
+			kind = .Not_Found,
+		}
+
 		return
 	}
 
@@ -126,11 +129,7 @@ find_session :: proc(
 		if outcome.kind != .Ok do return
 	}
 	if found && now - session.last_seen_at >= 60 {
-		outcome = write_row(
-			database,
-			"UPDATE sessions SET last_seen_at=? WHERE id=?;",
-			{now, session.id},
-		)
+		outcome = write_row(database, "UPDATE sessions SET last_seen_at=? WHERE id=?;", {now, session.id})
 		if outcome.kind != .Ok do return
 		session.last_seen_at = now
 	}
@@ -180,7 +179,10 @@ insert_session :: proc(
 	}
 
 	if !found {
-		outcome = {kind = .Not_Found}
+		outcome = {
+			kind = .Not_Found,
+		}
+
 		return
 	}
 
@@ -203,6 +205,7 @@ insert_account_session :: proc(
 			kind = .Failed,
 			err  = db.make_error(.Execution_Failed, "Could not generate a session"),
 		}
+
 		return
 	}
 	hashed := token_hash(raw)
@@ -232,6 +235,7 @@ insert_account_session :: proc(
 			kind = .Failed,
 			err  = db.make_error(.Execution_Failed, "Could not read the new session id"),
 		}
+
 		return
 	}
 	token = raw
@@ -260,10 +264,7 @@ fetch_session :: proc(
 	)
 }
 
-decode_session :: proc(
-	statement: ^db.SQLite_Statement,
-	row: ^Session_Record,
-) -> db.Database_Error {
+decode_session :: proc(statement: ^db.SQLite_Statement, row: ^Session_Record) -> db.Database_Error {
 	id, err := db.column_int(statement, 0)
 	if err.kind != .None do return err
 

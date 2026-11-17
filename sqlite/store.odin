@@ -9,6 +9,7 @@ store :: proc(database: ^db.SQLite_DB) -> core.Store {
 	if database == nil {
 		return {}
 	}
+
 	return {data = database, ops = &STORE_OPS}
 }
 convert_outcome :: proc(o: Outcome) -> core.Store_Outcome {
@@ -128,14 +129,7 @@ port_mutate_account :: proc(
 	if !port_ready(data, scope) || action == "" do return {kind = .Failed}
 	context.temp_allocator = scope.allocator
 	return convert_outcome(
-		mutate_account(
-			cast(^db.SQLite_DB)data,
-			input.proof,
-			action,
-			input.value,
-			input.now,
-			scope.clock,
-		),
+		mutate_account(cast(^db.SQLite_DB)data, input.proof, action, input.value, input.now, scope.clock),
 	)
 }
 
@@ -174,12 +168,7 @@ port_find_session :: proc(
 ) {
 	if !port_ready(data, scope) do return {}, false, {kind = .Failed}
 	context.temp_allocator = scope.allocator
-	session, found, outcome := find_session(
-		cast(^db.SQLite_DB)data,
-		input.token_hash,
-		input.now,
-		scope.clock,
-	)
+	session, found, outcome := find_session(cast(^db.SQLite_DB)data, input.token_hash, input.now, scope.clock)
 	if outcome.kind != .Ok do return {}, false, convert_outcome(outcome)
 	return session, found, convert_outcome(outcome)
 }
@@ -192,15 +181,7 @@ port_delete_session :: proc(
 ) -> core.Store_Outcome {
 	if !port_ready(data, scope) do return {kind = .Failed}
 	context.temp_allocator = scope.allocator
-	return convert_outcome(
-		delete_session(
-			cast(^db.SQLite_DB)data,
-			input.id,
-			input.now,
-			input.token_hash,
-			scope.clock,
-		),
-	)
+	return convert_outcome(delete_session(cast(^db.SQLite_DB)data, input.id, input.now, input.token_hash, scope.clock))
 }
 
 @(private)
@@ -228,13 +209,7 @@ port_revoke_owned_session :: proc(
 	if !port_ready(data, scope) do return {kind = .Failed}
 	context.temp_allocator = scope.allocator
 	return convert_outcome(
-		revoke_owned_session(
-			cast(^db.SQLite_DB)data,
-			input.proof,
-			input.id,
-			input.now,
-			scope.clock,
-		),
+		revoke_owned_session(cast(^db.SQLite_DB)data, input.proof, input.id, input.now, scope.clock),
 	)
 }
 
@@ -328,13 +303,10 @@ port_load_transaction :: proc(
 }
 
 @(private)
-port_delete_transaction :: proc(
-	data: rawptr,
-	scope: core.Store_Context,
-	state_hash: string,
-) -> core.Store_Outcome {
+port_delete_transaction :: proc(data: rawptr, scope: core.Store_Context, state_hash: string) -> core.Store_Outcome {
 	if !port_ready(data, scope) do return {kind = .Failed}
 	context.temp_allocator = scope.allocator
+
 	return convert_outcome(delete_transaction(cast(^db.SQLite_DB)data, state_hash))
 }
 
@@ -418,13 +390,10 @@ port_attach_identity :: proc(
 }
 
 @(private)
-port_cleanup_expired :: proc(
-	data: rawptr,
-	scope: core.Store_Context,
-	now: i64,
-) -> core.Store_Outcome {
+port_cleanup_expired :: proc(data: rawptr, scope: core.Store_Context, now: i64) -> core.Store_Outcome {
 	if !port_ready(data, scope) do return {kind = .Failed}
 	context.temp_allocator = scope.allocator
+
 	return convert_outcome(cleanup_expired(cast(^db.SQLite_DB)data, now, scope.clock))
 }
 
@@ -435,10 +404,12 @@ Outcome :: struct {
 
 commit :: proc(database: ^db.SQLite_DB) -> (outcome: Outcome) {
 	err := db.commit_transaction(database)
+
 	if err.kind != .None do outcome = {
 		kind = .Failed,
 		err  = err,
 	}
+
 	return
 }
 
@@ -450,23 +421,22 @@ rollback :: proc(database: ^db.SQLite_DB) {
 // must not act on the timestamp it captured before waiting. Without a clock the
 // caller's time stands. On failure no transaction is left open.
 @(private)
-begin_at :: proc(
-	database: ^db.SQLite_DB,
-	initial_now: i64,
-	clock: core.Clock,
-) -> (
-	now: i64,
-	outcome: Outcome,
-) {
+begin_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: core.Clock) -> (now: i64, outcome: Outcome) {
 	err := db.begin_immediate(database)
+
 	if err.kind != .None {
-		outcome = {kind = .Failed, err = err}
+		outcome = {
+			kind = .Failed,
+			err  = err,
+		}
+
 		return
 	}
 
 	now = initial_now
 	if clock.now_unix == nil do return
 	now = clock.now_unix(clock.data)
+
 	if now <= 0 {
 		rollback(database)
 		outcome = {
@@ -474,16 +444,14 @@ begin_at :: proc(
 			err  = db.make_error(.Execution_Failed, "Invalid auth clock"),
 		}
 	}
+
 	return
 }
 
-write_row :: proc(
-	database: ^db.SQLite_DB,
-	sql: cstring,
-	parameters: []db.SQLite_Value,
-) -> Outcome {
+write_row :: proc(database: ^db.SQLite_DB, sql: cstring, parameters: []db.SQLite_Value) -> Outcome {
 	err := db.insert(database, sql, parameters)
 	if err.kind != .None do return {kind = .Failed, err = err}
+
 	return {}
 }
 
@@ -512,21 +480,23 @@ one_text :: proc(value: string) -> (text: cstring, outcome: Outcome) {
 			kind = .Failed,
 			err  = db.make_error(.Execution_Failed, "SQL text is empty"),
 		}
+
 		return
 	}
+
 	pointer, err := strings.clone_to_cstring(value, context.temp_allocator)
+
 	if err != nil {
 		outcome = {
 			kind = .Failed,
-			err  = db.make_error(
-				.Allocation_Failed,
-				"Could not copy SQL text",
-				allocator_error = err,
-			),
+			err  = db.make_error(.Allocation_Failed, "Could not copy SQL text", allocator_error = err),
 		}
+
 		return
 	}
+
 	text = pointer
+
 	return
 }
 
@@ -534,6 +504,7 @@ two_text :: proc(left, right: string) -> (first, second: cstring, outcome: Outco
 	first, outcome = one_text(left)
 	if outcome.kind != .Ok do return
 	second, outcome = one_text(right)
+
 	return
 }
 
@@ -543,18 +514,23 @@ optional_texts :: proc(left, right: string) -> (first, second: db.SQLite_Value, 
 
 	if left != "" {
 		pointer, bind := one_text(left)
+
 		if bind.kind != .Ok {
 			outcome = bind
 			return
 		}
+
 		first = pointer
 	}
+
 	if right != "" {
 		pointer, bind := one_text(right)
+
 		if bind.kind != .Ok {
 			outcome = bind
 			return
 		}
+
 		second = pointer
 	}
 
@@ -567,15 +543,18 @@ texts :: proc(values: ..string) -> (bound: [6]db.SQLite_Value, outcome: Outcome)
 			kind = .Failed,
 			err  = db.make_error(.Execution_Failed, "Too many SQL values"),
 		}
+
 		return
 	}
 
 	for value, index in values {
 		pointer, bind := one_text(value)
+
 		if bind.kind != .Ok {
 			outcome = bind
 			return
 		}
+
 		bound[index] = pointer
 	}
 
@@ -584,6 +563,7 @@ texts :: proc(values: ..string) -> (bound: [6]db.SQLite_Value, outcome: Outcome)
 
 constraint_text :: proc(outcome: Outcome, text: string) -> bool {
 	diagnostic := outcome.err
+
 	return(
 		outcome.kind == .Failed &&
 		outcome.err.sqlite_code == .CONSTRAINT &&
@@ -607,9 +587,15 @@ SESSION_SECONDS :: core.SESSION_SECONDS
 SESSION_IDLE_SECONDS :: core.SESSION_IDLE_SECONDS
 bytes_equal :: core.bytes_equal
 provider_name :: core.provider_name
-random_token :: proc() -> (string, bool) {return core.random_token(context.temp_allocator)}
-token_hash :: proc(token: string) -> string {return core.token_hash(token, context.temp_allocator)}
-unix_now :: proc() -> i64 {return time.to_unix_seconds(time.now())}
+random_token :: proc() -> (string, bool) {
+	return core.random_token(context.temp_allocator)
+}
+token_hash :: proc(token: string) -> string {
+	return core.token_hash(token, context.temp_allocator)
+}
+unix_now :: proc() -> i64 {
+	return time.to_unix_seconds(time.now())
+}
 
 // users is the person. accounts is that person's single login (user_id is unique).
 // Email and the password live on the account. Identities and sessions point at the account.
@@ -726,6 +712,7 @@ init_schema :: proc(database: ^db.SQLite_DB) -> (err: db.Database_Error) {
 	if err.kind != .None do return
 
 	err = migrate(database)
+
 	return
 }
 
@@ -830,6 +817,7 @@ migrate :: proc(database: ^db.SQLite_DB) -> db.Database_Error {
 		value^ = n
 		return error
 	}
+
 	_, read := db.query_one(
 		database,
 		"SELECT COALESCE(MAX(version),0) FROM auth_migrations;",
@@ -839,16 +827,14 @@ migrate :: proc(database: ^db.SQLite_DB) -> db.Database_Error {
 	)
 	if read.kind != .None do return read
 	if version > 1 do return db.make_error(.Execution_Failed, "Auth schema is newer than this application")
+
 	if version == 0 {
 		err = db.execute_sql(database, AUTH_MIGRATION_1)
 		if err.kind != .None do return err
-		err = db.insert(
-			database,
-			"INSERT INTO auth_migrations(version,applied_at) VALUES(1,?);",
-			{unix_now()},
-		)
+		err = db.insert(database, "INSERT INTO auth_migrations(version,applied_at) VALUES(1,?);", {unix_now()})
 		if err.kind != .None do return err
 	}
+
 	// Reject existing corruption without discarding accounts or orphaned rows.
 	violations: i64
 	_, checked := db.query_one(
@@ -862,16 +848,11 @@ migrate :: proc(database: ^db.SQLite_DB) -> db.Database_Error {
 	if violations != 0 do return db.make_error(.Execution_Failed, "Auth migration found orphaned records")
 	err = db.commit_transaction(database)
 	committed = true // commit_transaction releases its lock on success and failure.
+
 	return err
 }
 
-cleanup_expired :: proc(
-	database: ^db.SQLite_DB,
-	initial_now: i64,
-	clock := core.Clock{},
-) -> (
-	outcome: Outcome,
-) {
+cleanup_expired :: proc(database: ^db.SQLite_DB, initial_now: i64, clock := core.Clock{}) -> (outcome: Outcome) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok do return
@@ -888,6 +869,7 @@ cleanup_expired :: proc(
 		outcome = write_row(database, sql, {now})
 		if outcome.kind != .Ok do return
 	}
+
 	outcome = write_row(
 		database,
 		"DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE last_seen_at<=? LIMIT 1000);",
@@ -896,5 +878,6 @@ cleanup_expired :: proc(
 	if outcome.kind != .Ok do return
 	outcome = commit(database)
 	committed = true
+
 	return
 }

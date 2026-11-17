@@ -88,12 +88,7 @@ https_exchange :: proc(
 	// GET must not append a body after the header block.
 	payload := body if method == "POST" else nil
 	call, error := surf.execute(
-		{
-			method = .POST if method == "POST" else .GET,
-			url = url,
-			headers = headers[:count],
-			body = payload,
-		},
+		{method = .POST if method == "POST" else .GET, url = url, headers = headers[:count], body = payload},
 		{
 			tls = {root_cas = roots},
 			max_body_size = HTTPS_BODY_LIMIT,
@@ -105,9 +100,7 @@ https_exchange :: proc(
 		context.allocator,
 	)
 	defer surf.response_destroy(&call)
-	if error.kind != .None ||
-	   len(call.header_storage) > HTTPS_HEADER_LIMIT ||
-	   len(call.body) > HTTPS_BODY_LIMIT {
+	if error.kind != .None || len(call.header_storage) > HTTPS_HEADER_LIMIT || len(call.body) > HTTPS_BODY_LIMIT {
 		return
 	}
 	copied, copy_error := make([]byte, len(call.body), context.temp_allocator)
@@ -125,12 +118,7 @@ legacy_clock :: proc(_: rawptr) -> i64 {
 }
 
 legacy_call :: proc(allocator: mem.Allocator) -> core.Call {
-	return {
-		allocator = allocator,
-		peer_identity = "legacy-helper",
-		now_unix = unix_now(),
-		now_tick = time.tick_now(),
-	}
+	return {allocator = allocator, peer_identity = "legacy-helper", now_unix = unix_now(), now_tick = time.tick_now()}
 }
 
 legacy_service :: proc(database: ^db.SQLite_DB, config: ^Config) -> core.Service {
@@ -145,18 +133,11 @@ legacy_service :: proc(database: ^db.SQLite_DB, config: ^Config) -> core.Service
 
 // Config.client returns its body in context.temp_allocator; point that at the
 // request allocator the core service asked for.
-legacy_exchange :: proc(
-	data: rawptr,
-	input: core.HTTP_Request,
-	allocator: mem.Allocator,
-) -> (
-	int,
-	[]byte,
-	bool,
-) {
+legacy_exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocator) -> (int, []byte, bool) {
 	config := cast(^Config)data
 	if config == nil || config.client == nil do return 0, nil, false
 	context.temp_allocator = allocator
+
 	return config.client(
 		config.client_data,
 		input.method,
@@ -168,14 +149,11 @@ legacy_exchange :: proc(
 	)
 }
 
-legacy_handle :: proc(
-	conn: ^server.Connection,
-	request: ^server.Request,
-	config: ^Config,
-) -> server.Response {
+legacy_handle :: proc(conn: ^server.Connection, request: ^server.Request, config: ^Config) -> server.Response {
 	if conn == nil || request == nil || config == nil || conn.database == nil {
 		return {status = .Internal_Server_Error}
 	}
+
 	// Forwarded headers are ignored: only the socket peer is trusted.
 	peer, error := net.peer_endpoint(conn.socket)
 	if error != .None do return {status = .Internal_Server_Error}
@@ -192,17 +170,21 @@ legacy_handle :: proc(
 		body               = request.body,
 		has_content_length = request.has_content_length || request.chunked,
 	}
+
 	response := mapping.handle(&service, call, &mapped)
 	if mapped.route.pattern != "" do request.route = mapped.route.pattern
+
 	return {status = response.status, headers = response.headers, body = response.body}
 }
 
 // Matching publishes the route's path parameters on the request.
 handles :: proc(request: ^server.Request) -> bool {
 	if request == nil do return false
+
 	for route in mapping.ROUTES {
 		if server.match_route(request, route.method, route.pattern) do return true
 	}
+
 	return false
 }
 
@@ -211,14 +193,17 @@ handles :: proc(request: ^server.Request) -> bool {
 handle :: proc(conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	response := legacy_handle(conn, request, cast(^Config)context.user_ptr)
 	if request == nil do return response
+
 	for header in response.headers {
 		if strings.equal_fold(header.name, "Cache-Control") do return response
 	}
+
 	headers := make([]server.Header, len(response.headers) + 2, request.allocator)
 	copy(headers, response.headers)
 	headers[len(response.headers)] = {"Cache-Control", "no-store"}
 	headers[len(response.headers) + 1] = {"Pragma", "no-cache"}
 	response.headers = headers
+
 	return response
 }
 
@@ -232,16 +217,14 @@ Maintenance :: struct {
 
 start_maintenance :: proc(state: ^Maintenance) -> bool {
 	state.logger = context.logger
-	state.worker = thread.create_and_start_with_data(
-		state,
-		maintenance_worker,
-		runtime.default_context(),
-	)
+	state.worker = thread.create_and_start_with_data(state, maintenance_worker, runtime.default_context())
+
 	return state.worker != nil
 }
 
 stop_maintenance :: proc(state: ^Maintenance) {
 	sync.atomic_store(&state.stopped, true)
+
 	if state.worker != nil {
 		thread.destroy(state.worker)
 		state.worker = nil
@@ -252,6 +235,7 @@ maintenance_worker :: proc(data: rawptr) {
 	state := cast(^Maintenance)data
 	context.logger = state.logger
 	next := time.tick_now()
+
 	for !sync.atomic_load(&state.stopped) {
 		if time.tick_diff(time.tick_now(), next) <= 0 {
 			arena: mem.Dynamic_Arena
@@ -260,13 +244,16 @@ maintenance_worker :: proc(data: rawptr) {
 			context.temp_allocator = mem.dynamic_arena_allocator(&arena)
 			outcome := cleanup_expired(state.database, unix_now())
 			if outcome.kind == .Failed do db.log_error(outcome.err, "Could not clean expired auth records")
+
 			if state.extra_cleanup != nil {
 				if error := state.extra_cleanup(state.database, unix_now()); error.kind != .None do db.log_error(error, "Could not clean expired application invitations")
 			}
+
 			context.temp_allocator = previous
 			mem.dynamic_arena_destroy(&arena)
 			next = time.tick_add(time.tick_now(), time.Minute)
 		}
+
 		time.sleep(100 * time.Millisecond)
 	}
 }

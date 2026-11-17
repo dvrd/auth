@@ -36,60 +36,48 @@ State :: struct {
 route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
 	state := cast(^State)p
 	if response, handled := mail_route(state, request); handled do return response
+
 	if request.path == "/late-release" {
-		sync.post(&state.late_release); return {status = .OK}
+		sync.post(&state.late_release)
+		return {status = .OK}
 	}
+
 	if request.path == "/late-stats" {
 		s := pool.stats(&state.password)
 		entered := sync.atomic_load(&state.late_entered)
 		finished := sync.atomic_load(&state.late_finished)
-		body := fmt.aprintf(
-			"%d %d %d %d",
-			entered,
-			finished,
-			s.running,
-			s.retained,
-			allocator = request.allocator,
-		)
+		body := fmt.aprintf("%d %d %d %d", entered, finished, s.running, s.retained, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}
 	}
+
 	if request.path == "/provider-release" {
 		for _ in 0 ..< 4 do sync.post(&state.provider_release)
 		return {status = .OK}
 	}
+
 	if request.path == "/provider-stats" {
 		s := pool.stats(&state.provider)
 		calls := sync.atomic_load(&state.provider_calls)
-		body := fmt.aprintf(
-			"%d %d %d %d",
-			s.running,
-			s.queued,
-			s.retained,
-			calls,
-			allocator = request.allocator,
-		)
+		body := fmt.aprintf("%d %d %d %d", s.running, s.queued, s.retained, calls, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}
 	}
+
 	if request.path == "/cheap" do return {status = .OK, body = transmute([]u8)string("cheap")}
+
 	if request.path == "/stats" {
 		s := pool.stats(&state.password)
-		body := fmt.aprintf(
-			"%d %d %d",
-			s.running,
-			s.queued,
-			s.retained,
-			allocator = request.allocator,
-		)
+		body := fmt.aprintf("%d %d %d", s.running, s.queued, s.retained, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}
 	}
+
 	local := state.adapter
 	if request.query == "lifetime=deadline" do local.timeout = 80 * time.Millisecond
 	response := adapter.handler(&local, conn, request)
-	if request.query == "lifetime=peer" ||
-	   request.query == "lifetime=deadline" ||
-	   request.query == "lifetime=stop" {
+
+	if request.query == "lifetime=peer" || request.query == "lifetime=deadline" || request.query == "lifetime=stop" {
 		request.route = "/late-auth"
 	}
+
 	return response
 }
 serve :: proc(state: ^State) {
@@ -110,24 +98,28 @@ serve :: proc(state: ^State) {
 	)
 }
 main :: proc() {
-	database: ^db.SQLite_DB; assert(db.open(&database, ":memory:").kind == .None)
+	database: ^db.SQLite_DB
+	assert(db.open(&database, ":memory:").kind == .None)
 	defer db.close(database); assert(sqlite.init_schema(database).kind == .None)
 	config := auth.Config {
 		development   = true,
 		public_origin = "http://localhost:8080",
 	}
+
 	service := auth.Service {
 		config = &config,
 		store  = sqlite.store(database),
 		clock  = host.system_clock(),
 	}
+
 	state: State
 	mem.tracking_allocator_init(&state.resource_tracker, rt.heap_allocator(), rt.heap_allocator())
 	application, created := budget.create_root(
 		{bytes = 256 * mem.Megabyte, streams = 128, jobs = 128},
 		mem.tracking_allocator(&state.resource_tracker),
 	)
-	assert(created == .None); state.resources = application
+	assert(created == .None)
+	state.resources = application
 	configure(&state, &service, &config)
 	assert(pool.init(&state.password, {workers = 2, capacity = 4}) == .None)
 	assert(pool.init(&state.database, {workers = 1, capacity = 8}) == .None)
@@ -139,32 +131,50 @@ main :: proc() {
 		provider = &state.provider,
 		timeout  = 30 * time.Second,
 	}
-	worker := thread.create_and_start_with_poly_data(&state, serve); assert(worker != nil)
+
+	worker := thread.create_and_start_with_poly_data(&state, serve)
+	assert(worker != nil)
+
 	for _ in 0 ..< 5000 {
 		endpoint, ready := server.server_endpoint(&state.control)
+
 		if ready {
-			fmt.printf("ready %d\n", endpoint.port); os.flush(os.stdout); break
+			fmt.printf("ready %d\n", endpoint.port)
+			os.flush(os.stdout)
+			break
 		}
+
 		time.sleep(time.Millisecond)
 	}
-	_, ready := server.server_endpoint(&state.control); assert(ready)
-	command: [1]u8; os.read(os.stdin, command[:]); server.stop_server(&state.control)
-	thread.join(worker); thread.destroy(worker); assert(state.result)
-	view, observed := budget.snapshot(state.resources); assert(observed == .None)
+
+	_, ready := server.server_endpoint(&state.control)
+	assert(ready)
+	command: [1]u8
+	os.read(os.stdin, command[:])
+	server.stop_server(&state.control)
+	thread.join(worker)
+	thread.destroy(worker)
+	assert(state.result)
+	view, observed := budget.snapshot(state.resources)
+	assert(observed == .None)
 	assert(view.used.jobs == 1 && view.used.running == 1 && view.used.bytes > 0)
-	fmt.printf("retired %d\n", sync.atomic_load(&state.late_finished)); os.flush(os.stdout)
-	os.read(os.stdin, command[:]); sync.post(&state.late_release)
+	fmt.printf("retired %d\n", sync.atomic_load(&state.late_finished))
+	os.flush(os.stdout)
+	os.read(os.stdin, command[:])
+	sync.post(&state.late_release)
 	lanes := []^pool.Pool{&state.password, &state.database, &state.provider}
+
 	for lane in lanes {
-		pool.shutdown(lane); assert(pool.join(lane) == .None); assert(pool.destroy(lane) == .None)
+		pool.shutdown(lane)
+		assert(pool.join(lane) == .None)
+		assert(pool.destroy(lane) == .None)
 	}
-	view, observed = budget.snapshot(state.resources); assert(observed == .None)
+
+	view, observed = budget.snapshot(state.resources)
+	assert(observed == .None)
 	assert(view.used == (budget.Usage{}) && view.scope_nodes == 1)
 	budget.release_scope(&state.resources)
-	assert(
-		state.resource_tracker.current_memory_allocated == 0 &&
-		len(state.resource_tracker.bad_free_array) == 0,
-	)
+	assert(state.resource_tracker.current_memory_allocated == 0 && len(state.resource_tracker.bad_free_array) == 0)
 	mem.tracking_allocator_destroy(&state.resource_tracker)
 	row, found, outcome := service.store.ops.find_account_by_email(
 		service.store.data,
@@ -172,32 +182,26 @@ main :: proc() {
 		"wire@example.test",
 	)
 	assert(found && outcome.kind == .Ok)
-	fmt.printf("hash %s\nstopped\n", row.password_hash); os.flush(os.stdout)
+	fmt.printf("hash %s\nstopped\n", row.password_hash)
+	os.flush(os.stdout)
 }
 
 // Test-owned Google HTTP port; no external request or real credentials. The
 // token callback deliberately remains non-interruptible until the host releases
 // it, then the real service decodes identity and commits via the SQLite Store.
-provider_http :: proc(
-	p: rawptr,
-	request: auth.HTTP_Request,
-	_: mem.Allocator,
-) -> (
-	int,
-	[]u8,
-	bool,
-) {
+provider_http :: proc(p: rawptr, request: auth.HTTP_Request, _: mem.Allocator) -> (int, []u8, bool) {
 	state := cast(^State)p
 	sync.atomic_add(&state.provider_calls, 1)
+
 	if request.url == auth.token_url(.Google) {
 		assert(sync.sema_wait_with_timeout(&state.provider_release, 10 * time.Second))
 		return 200, transmute([]u8)string(`{"access_token":"owned-fixture"}`), true
 	}
+
 	assert(request.url == "https://www.googleapis.com/oauth2/v3/userinfo")
+
 	return 200,
-		transmute([]u8)string(
-			`{"sub":"offload-subject","email":"provider@example.test","email_verified":true}`,
-		),
+		transmute([]u8)string(`{"sub":"offload-subject","email":"provider@example.test","email_verified":true}`),
 		true
 }
 
@@ -227,8 +231,10 @@ observe :: proc(p: rawptr, event: ^server.Request_Event) {
 }
 
 configure :: proc(state: ^State, service: ^auth.Service, config: ^auth.Config) {
-	fixture = state; state.original_store = service.store
-	state.ops = service.store.ops^; state.ops.find_account_by_email = late_find
+	fixture = state
+	state.original_store = service.store
+	state.ops = service.store.ops^
+	state.ops.find_account_by_email = late_find
 	service.store.ops = &state.ops
 	config.client_id, config.redirect_count = "fixture-client", 1
 	config.redirect_uris[0] = "https://client.example/callback"
@@ -236,20 +242,24 @@ configure :: proc(state: ^State, service: ^auth.Service, config: ^auth.Config) {
 		client_id     = "fixture-google",
 		client_secret = "fixture-secret",
 	}
+
 	service.mail = {
 		data = state,
 		send = mail_send,
 	}
+
 	service.http = {
 		data     = state,
 		exchange = provider_http,
 	}
+
 	for cookie in ([]string{"offload-a", "offload-b", "offload-c"}) {
 		hash := auth.token_hash(cookie, context.temp_allocator)
 		scope := auth.Store_Context {
 			allocator = context.temp_allocator,
 			clock     = service.clock,
 		}
+
 		input := auth.Save_Transaction_Input {
 			state_hash     = hash,
 			client_state   = "fixture-state",
@@ -259,6 +269,7 @@ configure :: proc(state: ^State, service: ^auth.Service, config: ^auth.Config) {
 			verifier       = "fixture-verifier",
 			expires_at     = service.clock.now_unix(nil) + 600,
 		}
+
 		assert(service.store.ops.save_transaction(service.store.data, scope, input).kind == .Ok)
 	}
 }
@@ -269,28 +280,27 @@ mail_send :: proc(p: rawptr, recipient, subject, body: string) -> bool {
 	sync.atomic_add(&state.mail_calls, 1)
 	assert(sync.sema_wait_with_timeout(&state.mail_release, 10 * time.Second))
 	assert(recipient == "wire@example.test" && subject != "" && len(body) > 0)
+
 	return true
 }
 
 mail_route :: proc(state: ^State, request: ^server.Request) -> (server.Response, bool) {
 	if request.path == "/mail-hold" {
-		sync.atomic_store(&state.mail_hold, true); return {status = .OK}, true
+		sync.atomic_store(&state.mail_hold, true)
+		return {status = .OK}, true
 	}
+
 	if request.path == "/mail-release" {
 		for _ in 0 ..< 2 do sync.post(&state.mail_release)
 		return {status = .OK}, true
 	}
+
 	if request.path == "/mail-stats" {
-		s := pool.stats(&state.provider); calls := sync.atomic_load(&state.mail_calls)
-		body := fmt.aprintf(
-			"%d %d %d %d",
-			s.running,
-			s.queued,
-			s.retained,
-			calls,
-			allocator = request.allocator,
-		)
+		s := pool.stats(&state.provider)
+		calls := sync.atomic_load(&state.mail_calls)
+		body := fmt.aprintf("%d %d %d %d", s.running, s.queued, s.retained, calls, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}, true
 	}
+
 	return {}, false
 }

@@ -65,21 +65,27 @@ load_config :: proc(development: bool, port := 8080) -> Config {
 		development = development,
 		client      = https_exchange,
 	}
+
 	config.client_id = os.get_env("AUTH_CLIENT_ID", context.allocator)
 	origin := strings.trim_right(os.get_env("AUTH_PUBLIC_ORIGIN", context.allocator), "/")
+
 	if development && origin == "" {
 		origin = fmt.aprintf("http://localhost:%d", port if port != 0 else 8080)
 	}
+
 	config.public_origin = origin
 
 	rest := os.get_env("AUTH_REDIRECT_URIS", context.allocator)
+
 	for part in strings.split_iterator(&rest, ",") {
 		uri := strings.trim_space(part)
 		if uri == "" do continue
+
 		if config.redirect_count == len(config.redirect_uris) {
 			config.invalid = true
 			break
 		}
+
 		config.redirect_uris[config.redirect_count] = uri
 		config.redirect_count += 1
 	}
@@ -87,19 +93,19 @@ load_config :: proc(development: bool, port := 8080) -> Config {
 	for name, provider in PROVIDER_ENV {
 		config.providers[provider] = {
 			client_id     = os.get_env(fmt.tprintf("AUTH_%s_CLIENT_ID", name), context.allocator),
-			client_secret = os.get_env(
-				fmt.tprintf("AUTH_%s_CLIENT_SECRET", name),
-				context.allocator,
-			),
+			client_secret = os.get_env(fmt.tprintf("AUTH_%s_CLIENT_SECRET", name), context.allocator),
 		}
 	}
+
 	if development {
 		if config.client_id == "" do config.client_id = "web"
+
 		if config.redirect_count == 0 {
 			config.redirect_uris[0] = fmt.aprintf("%s/oauth/callback", origin)
 			config.redirect_count = 1
 		}
 	}
+
 	return config
 }
 
@@ -116,14 +122,10 @@ send_account_link :: proc(config: ^Config, email, purpose, token: string) -> boo
 			config = config,
 			mail = {data = config.mail_data, send = config.mailer},
 		}
-		return core.send_account_link(
-			&service,
-			legacy_call(context.temp_allocator),
-			email,
-			kind,
-			token,
-		)
+
+		return core.send_account_link(&service, legacy_call(context.temp_allocator), email, kind, token)
 	}
+
 	return false
 }
 
@@ -160,9 +162,7 @@ account_proof :: proc(
 	)
 	if failure.kind != .None {
 		response := mapping.failure_response(&mapped, failure)
-		return {},
-			{status = response.status, headers = response.headers, body = response.body},
-			false
+		return {}, {status = response.status, headers = response.headers, body = response.body}, false
 	}
 	return proof, {}, true
 }

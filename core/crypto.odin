@@ -30,33 +30,39 @@ random_token :: proc(allocator: mem.Allocator) -> (token: string, ok: bool) {
 	crypto.rand_bytes(raw[:])
 	token = base64_url(raw[:], allocator)
 	ok = token != ""
+
 	return
 }
 
 token_hash :: proc(token: string, allocator: mem.Allocator) -> string {
 	digest: [32]byte
 	hashed := hash.hash_string_to_buffer(.SHA256, token, digest[:])
+
 	return hex_encode(hashed, allocator)
 }
 
 code_challenge :: proc(verifier: string, allocator: mem.Allocator) -> string {
 	digest: [32]byte
 	hashed := hash.hash_string_to_buffer(.SHA256, verifier, digest[:])
+
 	return base64_url(hashed, allocator)
 }
 
 base64_url :: proc(data: []byte, allocator: mem.Allocator) -> string {
 	encoded, err := base64.encode(data, base64.ENC_URL_TABLE, allocator)
 	if err != nil do return ""
+
 	for len(encoded) > 0 && encoded[len(encoded) - 1] == '=' {
 		encoded = encoded[:len(encoded) - 1]
 	}
+
 	return encoded
 }
 
 base64_url_decode :: proc(value: string, allocator: mem.Allocator) -> (decoded: []byte, ok: bool) {
 	if value == "" do return
 	padded := value
+
 	switch len(value) % 4 {
 	case 1:
 		return
@@ -65,18 +71,17 @@ base64_url_decode :: proc(value: string, allocator: mem.Allocator) -> (decoded: 
 	case 3:
 		padded = fmt.aprintf("%s=", value, allocator = allocator)
 	}
+
 	bytes, err := base64.decode(padded, base64.DEC_URL_TABLE, nil, allocator)
 	if err != nil do return
+
 	return bytes, true
 }
 
 password_ok :: proc(password: string) -> bool {
 	if strings.contains_rune(password, 0) do return false
-	return(
-		len(password) <= PASSWORD_MAX &&
-		utf8.valid_string(password) &&
-		utf8.rune_count(password) >= PASSWORD_MIN \
-	)
+
+	return len(password) <= PASSWORD_MAX && utf8.valid_string(password) && utf8.rune_count(password) >= PASSWORD_MIN
 }
 
 hash_password :: proc(password: string, allocator: mem.Allocator) -> (encoded: string, ok: bool) {
@@ -88,14 +93,9 @@ hash_password :: proc(password: string, allocator: mem.Allocator) -> (encoded: s
 	salt_text := base64_url(salt[:], allocator)
 	hash_text := base64_url(digest[:], allocator)
 	if salt_text == "" || hash_text == "" do return
-	encoded = fmt.aprintf(
-		"pbkdf2-sha256$%d$%s$%s",
-		PASSWORD_ITERATIONS,
-		salt_text,
-		hash_text,
-		allocator = allocator,
-	)
+	encoded = fmt.aprintf("pbkdf2-sha256$%d$%s$%s", PASSWORD_ITERATIONS, salt_text, hash_text, allocator = allocator)
 	ok = true
+
 	return
 }
 
@@ -107,47 +107,42 @@ check_password :: proc(password, encoded: string, allocator: mem.Allocator) -> b
 		derive_dummy("placeholder-ok")
 		return false
 	}
+
 	salt, expected, parsed := parse_password_hash(encoded, allocator)
+
 	if !parsed {
 		derive_dummy(password)
 		return false
 	}
+
 	digest: [32]byte
 	pbkdf2.derive(.SHA256, transmute([]byte)password, salt, PASSWORD_ITERATIONS, digest[:])
+
 	return crypto.compare_constant_time(digest[:], expected) == 1
 }
 
 derive_dummy :: proc(password: string) {
 	digest: [32]byte
-	pbkdf2.derive(
-		.SHA256,
-		transmute([]byte)password,
-		DUMMY_SALT[:],
-		PASSWORD_ITERATIONS,
-		digest[:],
-	)
+	pbkdf2.derive(.SHA256, transmute([]byte)password, DUMMY_SALT[:], PASSWORD_ITERATIONS, digest[:])
 	_ = crypto.compare_constant_time(digest[:], DUMMY_DIGEST[:])
 }
 
-parse_password_hash :: proc(
-	encoded: string,
-	allocator: mem.Allocator,
-) -> (
-	salt, digest: []byte,
-	ok: bool,
-) {
+parse_password_hash :: proc(encoded: string, allocator: mem.Allocator) -> (salt, digest: []byte, ok: bool) {
 	parts: [4]string
 	rest := encoded
+
 	for index in 0 ..< 4 {
 		if index == 3 {
 			parts[index] = rest
 			break
 		}
+
 		cut := strings.index_byte(rest, '$')
 		if cut <= 0 do return
 		parts[index] = rest[:cut]
 		rest = rest[cut + 1:]
 	}
+
 	if parts[0] != "pbkdf2-sha256" || parts[3] == "" do return
 	iterations, iterations_ok := parse_i64(parts[1])
 	if !iterations_ok || iterations != i64(PASSWORD_ITERATIONS) do return
@@ -157,18 +152,22 @@ parse_password_hash :: proc(
 	salt = salt_bytes
 	digest = digest_bytes
 	ok = true
+
 	return
 }
 
 parse_i64 :: proc(value: string) -> (parsed: i64, ok: bool) {
 	if value == "" do return
+
 	for character in value {
 		if !is_digit(character) do return
 		digit := i64(character - '0')
 		if parsed > (max(i64) - digit) / 10 do return
 		parsed = parsed * 10 + digit
 	}
+
 	ok = true
+
 	return
 }
 
@@ -176,10 +175,12 @@ hex_encode :: proc(data: []byte, allocator: mem.Allocator) -> string {
 	digits := "0123456789abcdef"
 	out, err := make([]byte, len(data) * 2, allocator)
 	if err != nil do return ""
+
 	for byte, index in data {
 		out[index * 2] = digits[byte >> 4]
 		out[index * 2 + 1] = digits[byte & 0xf]
 	}
+
 	return string(out)
 }
 
@@ -187,15 +188,7 @@ bytes_equal :: proc(left, right: string) -> bool {
 	return crypto.compare_constant_time(transmute([]byte)left, transmute([]byte)right) == 1
 }
 
-apple_key :: proc(
-	service: ^Service,
-	call: Call,
-	id: string,
-	now: i64,
-) -> (
-	key: rsa.Public_Key,
-	ok: bool,
-) {
+apple_key :: proc(service: ^Service, call: Call, id: string, now: i64) -> (key: rsa.Public_Key, ok: bool) {
 	config := service.config
 	allocator := call.allocator
 
@@ -203,24 +196,17 @@ apple_key :: proc(
 	cache := &config.apple_keys
 	sync.mutex_lock(&cache.mutex)
 	defer sync.mutex_unlock(&cache.mutex)
+
 	if cache.expires_at > now {
 		for &entry in cache.keys[:cache.count] {
 			if string(entry.id[:entry.id_len]) == id do return entry.public, true
 		}
 	}
+
 	// Unknown key IDs can trigger rotation refresh, but cannot cause a fetch storm.
 	if cache.attempted_at != 0 && now - cache.attempted_at < 30 do return
 	cache.attempted_at = now
-	status, response, called := provider_http(
-		service,
-		call,
-		"GET",
-		APPLE_KEYS_URL,
-		"",
-		"application/json",
-		"",
-		nil,
-	)
+	status, response, called := provider_http(service, call, "GET", APPLE_KEYS_URL, "", "application/json", "", nil)
 	if !called || status != 200 do return
 	object, parsed := json_object(response, allocator)
 	if !parsed do return
@@ -228,6 +214,7 @@ apple_key :: proc(
 	if !is_array || len(list) == 0 || len(list) > len(cache.keys) do return
 	entries: [16]Apple_Key
 	count := 0
+
 	for item in list {
 		entry, is_object := item.(json.Object)
 		if !is_object do return
@@ -244,19 +231,24 @@ apple_key :: proc(
 		if !decoded_n || !decoded_e || len(n) < 256 || len(n) > 512 || n[0] == 0 do return
 		if len(n) == 256 && n[0] & 0x80 == 0 do return
 		if !rsa.public_key_set_bytes(&entries[count].public, n, e) do return
+
 		for &previous in entries[:count] {
 			if string(previous.id[:previous.id_len]) == kid do return
 		}
+
 		entries[count].id_len = copy(entries[count].id[:], kid)
 		count += 1
 	}
+
 	if count == 0 do return
 	cache.keys = entries
 	cache.count = count
 	cache.expires_at = now + 3600
+
 	for &entry in entries[:count] {
 		if string(entry.id[:entry.id_len]) == id do return entry.public, true
 	}
+
 	return
 }
 

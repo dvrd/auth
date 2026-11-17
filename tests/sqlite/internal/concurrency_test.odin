@@ -17,10 +17,13 @@ Redeem_Race :: struct {
 }
 @(test)
 two_simultaneous_redeemers_consume_one_email_link :: proc(t: ^testing.T) {
-	database := fixture_database(); defer db.close(database)
-	arena: mem.Dynamic_Arena; mem.dynamic_arena_init(&arena)
+	database := fixture_database()
+	defer db.close(database)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
-	now: i64 = 1_700_000_000; scope := fixture_scope(&now, mem.dynamic_arena_allocator(&arena))
+	now: i64 = 1_700_000_000
+	scope := fixture_scope(&now, mem.dynamic_arena_allocator(&arena))
 	s := store(database)
 	id, _, created := s.ops.create_password_account(
 		s.data,
@@ -33,7 +36,9 @@ two_simultaneous_redeemers_consume_one_email_link :: proc(t: ^testing.T) {
 		{account_id = id, email = "race@example.test", purpose = .Magic, now = now},
 	); assert(issued.kind == .Ok && raw != "")
 	gate: sync.Sema
-	states: [2]Redeem_Race; workers: [2]^thread.Thread
+	states: [2]Redeem_Race
+	workers: [2]^thread.Thread
+
 	for &state, i in states {
 		state = {
 			store = s,
@@ -41,8 +46,10 @@ two_simultaneous_redeemers_consume_one_email_link :: proc(t: ^testing.T) {
 			raw   = raw,
 			gate  = &gate,
 		}
+
 		workers[i] = thread.create_and_start_with_poly_data(&state, proc(state: ^Redeem_Race) {
-				arena: mem.Dynamic_Arena; mem.dynamic_arena_init(&arena)
+				arena: mem.Dynamic_Arena
+				mem.dynamic_arena_init(&arena)
 				defer mem.dynamic_arena_destroy(&arena)
 				sync.sema_wait(state.gate)
 				_, _, state.result = state.store.ops.redeem_email_token(
@@ -52,9 +59,16 @@ two_simultaneous_redeemers_consume_one_email_link :: proc(t: ^testing.T) {
 				)
 			}); assert(workers[i] != nil)
 	}
+
 	sync.sema_post(&gate, 2)
-	for worker in workers {thread.join(worker); thread.destroy(worker)}
+
+	for worker in workers {
+		thread.join(worker)
+		thread.destroy(worker)
+	}
+
 	successes, missing := 0, 0
+
 	for state in states {
 		if state.result.kind == .Ok {
 			successes += 1
@@ -62,6 +76,7 @@ two_simultaneous_redeemers_consume_one_email_link :: proc(t: ^testing.T) {
 			missing += 1
 		}
 	}
+
 	testing.expect(t, successes == 1 && missing == 1)
 }
 
@@ -93,10 +108,13 @@ Wait_State :: struct {
 @(test)
 expiry_authority_is_refreshed_after_waiting_for_transaction_lock :: proc(t: ^testing.T) {
 	for kind in Wait_Kind {
-		database := fixture_database(); defer db.close(database)
-		arena: mem.Dynamic_Arena; mem.dynamic_arena_init(&arena)
+		database := fixture_database()
+		defer db.close(database)
+		arena: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&arena)
 		defer mem.dynamic_arena_destroy(&arena)
-		now: i64 = 1_700_000_000; scope := fixture_scope(&now, mem.dynamic_arena_allocator(&arena))
+		now: i64 = 1_700_000_000
+		scope := fixture_scope(&now, mem.dynamic_arena_allocator(&arena))
 		s := store(database)
 		id, _, created := s.ops.create_password_account(
 			s.data,
@@ -121,55 +139,45 @@ expiry_authority_is_refreshed_after_waiting_for_transaction_lock :: proc(t: ^tes
 			id = id,
 			second = second.id,
 			hash = hash,
-			proof = {
-				account_id = id,
-				session_id = first.id,
-				token_hash = hash,
-				password_hash = "hash",
-			},
+			proof = {account_id = id, session_id = first.id, token_hash = hash, password_hash = "hash"},
 		}
+
 		if kind == .Provider {
 			assert(
 				s.ops.save_transaction(s.data, scope, {state_hash = "wait-state", client_state = "state", redirect_uri = "https://client.example/callback", code_challenge = "challenge", provider = "google", verifier = "v", expires_at = now + 5}).kind ==
 				.Ok,
 			)
 		}
+
 		if kind == .Code {
-			code, inserted := insert_code(
-				database,
-				"client",
-				"https://client.example/callback",
-				"challenge",
-				id,
-				now,
-			); assert(inserted.kind == .Ok)
+			code, inserted := insert_code(database, "client", "https://client.example/callback", "challenge", id, now)
+			assert(inserted.kind == .Ok)
 			state.code = auth.token_hash(code, scope.allocator)
 		}
+
 		if kind == .Attach {
-			assert(
-				insert_pending(database, "cookie", id, "google", "subject", "client-state", now).kind ==
-				.Ok,
-			)
+			assert(insert_pending(database, "cookie", id, "google", "subject", "client-state", now).kind == .Ok)
 		}
+
 		if kind == .Mutate {
 			state.proof.reauth_until = now + 5
 		}
+
 		assert(db.begin_immediate(database).kind == .None)
 		worker := thread.create_and_start_with_poly_data(&state, proc(p: ^Wait_State) {
-			arena: mem.Dynamic_Arena; mem.dynamic_arena_init(&arena)
+			arena: mem.Dynamic_Arena
+			mem.dynamic_arena_init(&arena)
 			defer mem.dynamic_arena_destroy(&arena)
 			scope := auth.Store_Context {
 				allocator = mem.dynamic_arena_allocator(&arena),
 				clock     = p.clock,
 			}
+
 			sync.sema_post(&p.entered)
+
 			switch p.kind {
 			case .Find:
-				p.session, p.found, p.result = p.s.ops.find_session(
-					p.s.data,
-					scope,
-					{token_hash = p.hash, now = 1},
-				)
+				p.session, p.found, p.result = p.s.ops.find_session(p.s.data, scope, {token_hash = p.hash, now = 1})
 			case .Delete:
 				p.result = p.s.ops.delete_session(
 					p.s.data,
@@ -177,11 +185,7 @@ expiry_authority_is_refreshed_after_waiting_for_transaction_lock :: proc(t: ^tes
 					{id = p.proof.session_id, token_hash = p.hash, now = 1},
 				)
 			case .Revoke:
-				p.result = p.s.ops.revoke_owned_session(
-					p.s.data,
-					scope,
-					{id = p.second, proof = p.proof, now = 1},
-				)
+				p.result = p.s.ops.revoke_owned_session(p.s.data, scope, {id = p.second, proof = p.proof, now = 1})
 			case .Issue:
 				p.token, p.result = p.s.ops.issue_email_token(
 					p.s.data,
@@ -245,22 +249,19 @@ expiry_authority_is_refreshed_after_waiting_for_transaction_lock :: proc(t: ^tes
 		// The main thread owns SQLite's recursive connection lock. The worker must
 		// acquire it before reading the pure clock that authorizes the operation.
 		time.sleep(2 * time.Millisecond)
-		intrinsics.atomic_store(
-			&now,
-			now + (6 if kind == .Provider || kind == .Mutate else auth.SESSION_SECONDS + 1),
-		)
+		intrinsics.atomic_store(&now, now + (6 if kind == .Provider || kind == .Mutate else auth.SESSION_SECONDS + 1))
 		assert(db.commit_transaction(database).kind == .None)
-		thread.join(worker); thread.destroy(worker)
+		thread.join(worker)
+		thread.destroy(worker)
+
 		if kind == .Find {
 			testing.expect(t, state.result.kind == .Ok && !state.found)
 		} else if kind == .Provider {
-			testing.expect(
-				t,
-				state.result.kind == .Ok && state.login.kind == .Missing && state.login.code == "",
-			)
+			testing.expect(t, state.result.kind == .Ok && state.login.kind == .Missing && state.login.code == "")
 		} else {
 			testing.expect_value(t, state.result.kind, .Not_Found)
 		}
+
 		testing.expect(t, state.token == "" && state.session.id == 0 && state.attach.token == "")
 		_, exists, read := s.ops.find_account_by_id(s.data, scope, id)
 		testing.expect(t, read.kind == .Ok && exists, "denied delayed mutation preserved account")
