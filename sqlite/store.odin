@@ -641,7 +641,7 @@ constraint_text :: proc(outcome: Outcome, text: string) -> bool {
 	return(
 		outcome.kind == .Failed &&
 		outcome.err.sqlite_code == .CONSTRAINT &&
-		strings.contains(db.error_text(diagnostic.message[:]), text) \
+		strings.contains(db.error_message(&diagnostic), text) \
 	)
 }
 
