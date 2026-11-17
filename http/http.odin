@@ -1,12 +1,12 @@
 package auth_http
 
 import core "../core"
-import "core:fmt"
-import http "shared:http"
 import "core:encoding/json"
+import "core:fmt"
+import "core:log"
 import "core:mem"
 import "core:strings"
-import "core:log"
+import http "shared:http"
 
 Config :: core.Config
 Provider :: core.Provider
@@ -37,32 +37,43 @@ Email_Input :: struct {
 	password: string `json:"password"`,
 }
 dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
-	cfg := s.config; token := presented_token(r)
+	cfg := s.config
+	token := presented_token(r)
 	#partial switch r.route.id {
 	case .handle_public_config:
-		p: [4]string; n := 0
+		p: [4]string
+		n := 0
 		callback := fmt.aprintf("%s/oauth/callback", cfg.public_origin, allocator = r.allocator)
 		if core.redirect_allowed(cfg, callback) {
 			for provider in Provider {
 				if cfg.providers[provider].client_id != "" {
-					p[n] = core.provider_name(provider); n += 1
+					p[n] = core.provider_name(provider)
+					n += 1
 				}
 			}
-		}; return json_response(r, .OK, struct {
+		}
+		return json_response(r, .OK, struct {
 			client_id, redirect_uri: string,
 			providers:               []string,
 			email_enabled:           bool,
 		}{cfg.client_id, callback, p[:n], s.mail.send != nil})
 	case .handle_create_account:
-		input: Account_Input; if status := read_json(r, &input); status != .None {
+		input: Account_Input
+		if status := read_json(r, &input); status != .None {
 			return input_failure(r, status)
-		}; view, e := core.create_account(s, c, input); if e.kind != .None {
+		}
+		view, e := core.create_account(s, c, input)
+		if e.kind != .None {
 			return failure_response(r, e)
-		}; return json_response(r, .Created, view)
+		}
+		return json_response(r, .Created, view)
 	case .handle_create_session:
-		input: Session_Input; if status := read_json(r, &input); status != .None {
+		input: Session_Input
+		if status := read_json(r, &input); status != .None {
 			return input_failure(r, status)
-		}; result, e := core.create_session(s, c, input); if e.kind != .None {
+		}
+		result, e := core.create_session(s, c, input)
+		if e.kind != .None {
 			return failure_response(r, e)
 		}
 		return json_response(
@@ -72,42 +83,59 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 			session_cookie(r, cfg, result.token, false),
 		)
 	case .handle_current_session, .handle_get_session:
-		row, e := core.restore_session(s, c, token); if e.kind != .None {
+		row, e := core.restore_session(s, c, token)
+		if e.kind != .None {
 			if r.route.id == .handle_get_session && e.kind == .Unauthorized {
 				return api_error(r, .Not_Found, "not_found")
-			}; return failure_response(r, e)
-		}; if r.route.id == .handle_get_session {
+			}
+			return failure_response(r, e)
+		}
+		if r.route.id == .handle_get_session {
 			if id, ok := parse_id(r.route.value); !ok || row.id != id {
 				return api_error(r, .Not_Found, "not_found")
 			}
-		}; return json_response(r, .OK, session_view(row))
+		}
+		return json_response(r, .OK, session_view(row))
 	case .handle_end_session, .handle_delete_session:
-		e: core.Failure; if r.route.id == .handle_delete_session {
-			id, _ := parse_id(r.route.value); e = core.end_session_id(s, c, token, id)
+		e: core.Failure
+		if r.route.id == .handle_delete_session {
+			id, _ := parse_id(r.route.value)
+			e = core.end_session_id(s, c, token, id)
 		} else {
 			e = core.end_session(s, c, token)
-		}; if e.kind != .None {
-			return failure_response(r, e)
-		}; return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
-	case .handle_list_sessions:
-		rows, e := core.list_sessions(s, c, token); if e.kind != .None {
-			return failure_response(r, e)
-		}; return json_response(r, .OK, rows)
-	case .handle_revoke_session:
-		id, _ := parse_id(r.route.value); current, e := core.revoke_session(s, c, token, id)
+		}
 		if e.kind != .None {
 			return failure_response(r, e)
-		}; if current {
-			return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
-		}; return respond(r, .No_Content, "", "", "", nil)
-	case .handle_account:
-		result, e := core.account(s, c, token); if e.kind != .None {
+		}
+		return no_content(r, cfg, true)
+	case .handle_list_sessions:
+		rows, e := core.list_sessions(s, c, token)
+		if e.kind != .None {
 			return failure_response(r, e)
-		}; p: [4]string; n := 0; for provider in Provider {
+		}
+		return json_response(r, .OK, rows)
+	case .handle_revoke_session:
+		id, _ := parse_id(r.route.value)
+		current, e := core.revoke_session(s, c, token, id)
+		if e.kind != .None {
+			return failure_response(r, e)
+		}
+		return no_content(r, cfg, current)
+	case .handle_account:
+		result, e := core.account(s, c, token)
+		if e.kind != .None {
+			return failure_response(r, e)
+		}
+		p: [4]string
+		n := 0
+		for provider in Provider {
 			if result.providers[provider] {
-				p[n] = core.provider_name(provider); n += 1
+				p[n] = core.provider_name(provider)
+				n += 1
 			}
-		}; a := result.account; return json_response(r, .OK, struct {
+		}
+		a := result.account
+		return json_response(r, .OK, struct {
 				id, user_id, email:           string,
 				email_verified, has_password: bool,
 				providers:                    []string,
@@ -123,61 +151,87 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	     .handle_password_change,
 	     .handle_account_delete,
 	     .handle_identity_unlink:
-		input: Account_Mutation; action: core.Account_Action = .Logout_All; value := ""
+		input: Account_Mutation
+		action: core.Account_Action = .Logout_All
+		value := ""
 		if r.route.id != .handle_end_all_sessions {
 			if r.route.id == .handle_identity_unlink {
 				if _, known := core.provider_from_name(r.route.value); !known {
 					return api_error(r, .Not_Found, "not_found")
 				}
-			}; if status := read_json(r, &input); status != .None {
+			}
+			if status := read_json(r, &input); status != .None {
 				return api_error(r, status, "invalid_request")
-			}; #partial switch r.route.id {case .handle_password_change:
-				action, value = .Password, input.new_password; case .handle_account_delete:
-				action, value = .Delete, input.confirmation; case .handle_identity_unlink:
-				action, value = .Unlink, r.route.value; case:
+			}
+			#partial switch r.route.id {
+			case .handle_password_change:
+				action, value = .Password, input.new_password
+			case .handle_account_delete:
+				action, value = .Delete, input.confirmation
+			case .handle_identity_unlink:
+				action, value = .Unlink, r.route.value
+			case:
 			}
 		}
 		if e := core.mutate_account(s, c, token, input.password, action, value); e.kind != .None {
 			return failure_response(r, e)
-		}; return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
+		}
+		return no_content(r, cfg, true)
 	case .handle_email_request:
-		input: Email_Input; if status := read_json(r, &input); status != .None {
+		input: Email_Input
+		if status := read_json(r, &input); status != .None {
 			return api_error(r, status, "invalid_request")
-		}; p: core.Token_Purpose = .Verify; if r.path == "/api/v1/magic-links" {
+		}
+		p: core.Token_Purpose = .Verify
+		if r.path == "/api/v1/magic-links" {
 			p = .Magic
-		}; if r.path == "/api/v1/password/resets" {
+		}
+		if r.path == "/api/v1/password/resets" {
 			p = .Reset
-		}; if e := core.request_email(s, c, input.email, p); e.kind != .None {
+		}
+		if e := core.request_email(s, c, input.email, p); e.kind != .None {
 			return failure_response(r, e)
-		}; return json_response(r, .Accepted, struct {
+		}
+		return json_response(r, .Accepted, struct {
 				message: string,
 			}{"If an eligible account exists, an email will arrive shortly."})
 	case .handle_email_redeem:
-		input: Email_Input; if status := read_json(r, &input); status != .None {
+		input: Email_Input
+		if status := read_json(r, &input); status != .None {
 			return api_error(r, status, "invalid_request")
-		}; p: core.Token_Purpose = .Verify; switch r.path {case "/api/v1/magic-links/redeem":
-			p = .Magic; case "/api/v1/password/resets/redeem":
-			p = .Reset; case "/api/v1/email/confirm":
-			p = .Email_Change; case:
-		}; result, e := core.redeem_email(s, c, input.token, input.password, p)
+		}
+		p: core.Token_Purpose = .Verify
+		switch r.path {
+		case "/api/v1/magic-links/redeem":
+			p = .Magic
+		case "/api/v1/password/resets/redeem":
+			p = .Reset
+		case "/api/v1/email/confirm":
+			p = .Email_Change
+		case:
+		}
+		result, e := core.redeem_email(s, c, input.token, input.password, p)
 		if e.kind != .None {
 			return failure_response(r, e)
-		}; if p == .Magic {
+		}
+		if p == .Magic {
 			return json_response(
 				r,
 				.Created,
 				session_view(result.session),
 				session_cookie(r, cfg, result.token, false),
 			)
-		}; if p == .Reset || p == .Email_Change {
-			return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
-		}; return respond(r, .No_Content, "", "", "", nil)
+		}
+		return no_content(r, cfg, p == .Reset || p == .Email_Change)
 	case .handle_email_change:
-		input: Account_Mutation; if status := read_json(r, &input); status != .None {
+		input: Account_Mutation
+		if status := read_json(r, &input); status != .None {
 			return api_error(r, status, "invalid_request")
-		}; if e := core.change_email(s, c, token, input.password, input.email); e.kind != .None {
+		}
+		if e := core.change_email(s, c, token, input.password, input.email); e.kind != .None {
 			return failure_response(r, e)
-		}; return json_response(r, .Accepted, struct {
+		}
+		return json_response(r, .Accepted, struct {
 				message: string,
 			}{"Check your new address to confirm the change."})
 	case .handle_authorize:
@@ -187,9 +241,12 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	case .handle_token:
 		return authorization_token(s, c, r)
 	case .handle_link:
-		id, valid := parse_id(r.route.value); if !valid {
+		id, valid := parse_id(r.route.value)
+		if !valid {
 			return api_error(r, .Bad_Request, "invalid_request")
-		}; input: Link_Input; if status := read_json(r, &input); status != .None {
+		}
+		input: Link_Input
+		if status := read_json(r, &input); status != .None {
 			return input_failure(r, status)
 		}
 		result, e := core.link_identity(
@@ -202,7 +259,8 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 				session_token = token,
 				password = input.password,
 			},
-		); if e.kind != .None {
+		)
+		if e.kind != .None {
 			return failure_response(r, e)
 		}
 		if result.created_session {
@@ -227,10 +285,17 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 		return {status = .Not_Found}
 	}
 }
+// 204, expiring the session cookie when the request ended that session.
+no_content :: proc(r: ^Request, cfg: ^Config, clear_session: bool) -> Response {
+	if !clear_session do return respond(r, .No_Content, "", "", "", nil)
+	return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
+}
+
 input_failure :: proc(r: ^Request, status: http.HTTP_Status) -> Response {
 	if status == .Bad_Request {
 		return api_error(r, status, "invalid_request")
-	}; return {status = status}
+	}
+	return {status = status}
 }
 
 Request :: struct {
@@ -310,28 +375,43 @@ match :: proc(method, path: string) -> (Route, bool) {
 	for r in ROUTES {
 		if method != r.method {
 			continue
-		}; colon := strings.index_byte(r.pattern, ':'); if colon < 0 {
+		}
+		colon := strings.index_byte(r.pattern, ':')
+		if colon < 0 {
 			if path == r.pattern {
 				return {id = r.id, pattern = r.pattern}, true
-			}; continue
-		}; prefix := r.pattern[:colon]; if !strings.has_prefix(path, prefix) {
+			}
 			continue
-		}; rest := r.pattern[colon + 1:]; end := strings.index_byte(rest, '/')
-		name, suffix := rest, ""; if end >= 0 {
+		}
+		prefix := r.pattern[:colon]
+		if !strings.has_prefix(path, prefix) {
+			continue
+		}
+		rest := r.pattern[colon + 1:]
+		end := strings.index_byte(rest, '/')
+		name, suffix := rest, ""
+		if end >= 0 {
 			name, suffix = rest[:end], rest[end:]
-		}; v := path[len(prefix):]; if !strings.has_suffix(v, suffix) || len(v) <= len(suffix) {
+		}
+		v := path[len(prefix):]
+		if !strings.has_suffix(v, suffix) || len(v) <= len(suffix) {
 			continue
-		}; v = v[:len(v) - len(suffix)]; if strings.contains(v, "/") {
+		}
+		v = v[:len(v) - len(suffix)]
+		if strings.contains(v, "/") {
 			continue
-		}; return {id = r.id, pattern = r.pattern, name = name, value = v}, true
-	}; return {}, false
+		}
+		return {id = r.id, pattern = r.pattern, name = name, value = v}, true
+	}
+	return {}, false
 }
 header_value :: proc(r: ^Request, name: string) -> string {
 	for h in r.headers {
 		if strings.equal_fold(h.name, name) {
 			return h.value
 		}
-	}; return ""
+	}
+	return ""
 }
 make_response :: proc(
 	r: ^Request,
@@ -339,25 +419,34 @@ make_response :: proc(
 	headers: []http.Header,
 	body: []u8,
 ) -> Response {
-	owned, e := make([]http.Header, len(headers), r.allocator); if e != nil {
+	owned, e := make([]http.Header, len(headers), r.allocator)
+	if e != nil {
 		return {status = .Internal_Server_Error}
-	}; copy(owned, headers); return {status = status, headers = owned, body = body}
+	}
+	copy(owned, headers)
+	return {status = status, headers = owned, body = body}
 }
 read_json :: proc(r: ^Request, input: ^$T) -> http.HTTP_Status {
 	if !strings.equal_fold(media_type(r), "application/json") {
 		return .Unsupported_Media_Type
-	}; if !r.has_content_length {
+	}
+	if !r.has_content_length {
 		return .Length_Required
-	}; if e := json.unmarshal(r.body, input, allocator = r.allocator); e != nil {
+	}
+	if e := json.unmarshal(r.body, input, allocator = r.allocator); e != nil {
 		return .Internal_Server_Error if e == .Out_Of_Memory else .Bad_Request
-	}; return .None
+	}
+	return .None
 }
 handle :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	if r == nil {
 		return {status = .Internal_Server_Error}
-	}; route, matched := match(r.method, r.path); if !matched {
+	}
+	route, matched := match(r.method, r.path)
+	if !matched {
 		return {status = .Not_Found}
-	}; r.route = route
+	}
+	r.route = route
 	if r.allocator.procedure != c.allocator.procedure || r.allocator.data != c.allocator.data {
 		return {status = .Internal_Server_Error}
 	}
@@ -365,39 +454,57 @@ handle :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 		s,
 		c,
 		r.method != "GET" || strings.has_prefix(r.path, "/api/v1/oauth/"),
-	); if e.kind != .None {
+	)
+	if e.kind != .None {
 		return failure_response(r, e)
 	}
-	response := dispatch(s, admitted, r); for h in response.headers {
+	response := dispatch(s, admitted, r)
+	for h in response.headers {
 		if strings.equal_fold(h.name, "Cache-Control") {
 			return response
 		}
 	}
-	fields, error := make([]http.Header, len(response.headers) + 2, r.allocator); if error != nil {
+	fields, error := make([]http.Header, len(response.headers) + 2, r.allocator)
+	if error != nil {
 		return {status = .Internal_Server_Error}
-	}; copy(fields, response.headers)
+	}
+	copy(fields, response.headers)
 	fields[len(response.headers)] = {"Cache-Control", "no-store"}
-	fields[len(response.headers) + 1] = {"Pragma", "no-cache"}; response.headers = fields
+	fields[len(response.headers) + 1] = {"Pragma", "no-cache"}
+	response.headers = fields
 	return response
 }
 failure_response :: proc(r: ^Request, e: core.Failure) -> Response {
 	status: http.HTTP_Status
-	#partial switch e.kind {case .None:
-		return {status = .No_Content}; case .Invalid_Input:
-		status = .Bad_Request; case .Unauthorized:
-		status = .Unauthorized; case .Not_Found:
-		status = .Not_Found; case .Conflict:
-		status = .Conflict; case .Rate_Limited:
-		status = .Too_Many_Requests; case .Mail_Unavailable:
-		status = .Service_Unavailable; case:
+	#partial switch e.kind {
+	case .None:
+		return {status = .No_Content}
+	case .Invalid_Input:
+		status = .Bad_Request
+	case .Unauthorized:
+		status = .Unauthorized
+	case .Not_Found:
+		status = .Not_Found
+	case .Conflict:
+		status = .Conflict
+	case .Rate_Limited:
+		status = .Too_Many_Requests
+	case .Mail_Unavailable:
+		status = .Service_Unavailable
+	case:
 		status = .Internal_Server_Error
 	}
-	response := api_error(r, status, e.code); if e.kind == .Rate_Limited {
-		fields, err := make([]http.Header, len(response.headers) + 1, r.allocator); if err != nil {
+	response := api_error(r, status, e.code)
+	if e.kind == .Rate_Limited {
+		fields, err := make([]http.Header, len(response.headers) + 1, r.allocator)
+		if err != nil {
 			return {status = .Internal_Server_Error}
-		}; copy(fields, response.headers); fields[len(response.headers)] = {"Retry-After", "60"}
+		}
+		copy(fields, response.headers)
+		fields[len(response.headers)] = {"Retry-After", "60"}
 		response.headers = fields
-	}; return response
+	}
+	return response
 }
 
 authorize :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
@@ -445,16 +552,19 @@ callback :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	if r.method == "POST" {
 		if !r.has_content_length || !form_content(r) {
 			return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
-		}; text = string(r.body)
+		}
+		text = string(r.body)
 	}
-	params, count, ok := parse_params(text, r.allocator); if !ok {
+	params, count, ok := parse_params(text, r.allocator)
+	if !ok {
 		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
 	}
 	i := core.Callback_Input {
 		provider = r.route.value,
 		cookie   = cookie_value(header_value(r, "Cookie"), "oauth_state"),
 	}
-	i.state, _ = param(params[:count], "state"); i.code, _ = param(params[:count], "code")
+	i.state, _ = param(params[:count], "state")
+	i.code, _ = param(params[:count], "code")
 	i.upstream_error, _ = param(params[:count], "error")
 	result, e := core.complete_authorization(s, c, i)
 	if e.kind != .None {
@@ -501,7 +611,8 @@ authorization_token :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Resp
 	if !r.has_content_length || !form_content(r) {
 		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
 	}
-	params, count, ok := parse_params(string(r.body), r.allocator); if !ok {
+	params, count, ok := parse_params(string(r.body), r.allocator)
+	if !ok {
 		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
 	}
 	i: core.Authorization_Input
@@ -514,7 +625,8 @@ authorization_token :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Resp
 	if e.kind != .None {
 		if e.kind == .Invalid_Input {
 			return oauth_error(r, .Bad_Request, e.code, e.code)
-		}; return failure_response(r, e)
+		}
+		return failure_response(r, e)
 	}
 	now := s.clock.now_unix(s.clock.data)
 	return json_response(
@@ -664,15 +776,8 @@ cookie_value :: proc(header, name: string) -> string {
 }
 
 parse_id :: proc(value: string) -> (id: i64, ok: bool) {
-	if value == "" do return
-	for character in value {
-		if character < '0' || character > '9' do return
-		digit := i64(character - '0')
-		if id > (max(i64) - digit) / 10 do return
-		id = id * 10 + digit
-	}
-	ok = id > 0
-	return
+	id, ok = core.parse_i64(value)
+	return id, ok && id > 0
 }
 
 json_response :: proc(

@@ -1,12 +1,12 @@
 package auth_core
 
+import "core:crypto/hash"
+import "core:mem"
 import "core:net"
 import "core:strconv"
 import "core:strings"
-import "core:crypto/hash"
 import "core:sync"
 import "core:time"
-import "core:mem"
 
 config_error :: proc(config: ^Config) -> string {
 	if config.redirect_count < 0 || config.redirect_count > len(config.redirect_uris) do return "Invalid redirect URI count"
@@ -367,14 +367,8 @@ state_ok_value :: proc(value: string) -> bool {
 challenge_ok_value :: proc(value: string) -> bool {
 	if len(value) != 43 do return false
 	for index in 0 ..< len(value) {
-		character := value[index]
-		valid :=
-			(character >= 'A' && character <= 'Z') ||
-			(character >= 'a' && character <= 'z') ||
-			(character >= '0' && character <= '9') ||
-			character == '-' ||
-			character == '_'
-		if !valid do return false
+		character := rune(value[index])
+		if !is_alphanumeric(character) && character != '-' && character != '_' do return false
 	}
 	return true
 }
@@ -387,6 +381,49 @@ header_safe :: proc(value: string) -> bool {
 	return true
 }
 
+@(private)
+is_digit :: proc(character: rune) -> bool {
+	return character >= '0' && character <= '9'
+}
+
+@(private)
+is_alphanumeric :: proc(character: rune) -> bool {
+	return(
+		is_digit(character) ||
+		(character >= 'a' && character <= 'z') ||
+		(character >= 'A' && character <= 'Z') \
+	)
+}
+
+// The unquoted local-part punctuation of RFC 5322 atext, plus the dot.
+@(private)
+is_email_local_symbol :: proc(character: rune) -> bool {
+	switch character {
+	case '.',
+	     '!',
+	     '#',
+	     '$',
+	     '%',
+	     '&',
+	     '\'',
+	     '*',
+	     '+',
+	     '-',
+	     '/',
+	     '=',
+	     '?',
+	     '^',
+	     '_',
+	     '`',
+	     '{',
+	     '|',
+	     '}',
+	     '~':
+		return true
+	}
+	return false
+}
+
 // Account identifiers use bare ASCII addresses without display names or quoted local parts.
 valid_email :: proc(value: string) -> bool {
 	if len(value) > 254 || strings.count(value, "@") != 1 do return false
@@ -395,13 +432,7 @@ valid_email :: proc(value: string) -> bool {
 	local := value[:at]
 	if local[0] == '.' || local[len(local) - 1] == '.' || strings.contains(local, "..") do return false
 	for character in local {
-		if (character >= 'a' && character <= 'z') ||
-		   (character >= 'A' && character <= 'Z') ||
-		   (character >= '0' && character <= '9') ||
-		   strings.contains_rune(".!#$%&'*+-/=?^_`{|}~", character) {
-			continue
-		}
-		return false
+		if !is_alphanumeric(character) && !is_email_local_symbol(character) do return false
 	}
 	rest := value[at + 1:]
 	for {
@@ -409,13 +440,7 @@ valid_email :: proc(value: string) -> bool {
 		if !more do break
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label) - 1] == '-' do return false
 		for character in label {
-			if (character >= 'a' && character <= 'z') ||
-			   (character >= 'A' && character <= 'Z') ||
-			   (character >= '0' && character <= '9') ||
-			   character == '-' {
-				continue
-			}
-			return false
+			if !is_alphanumeric(character) && character != '-' do return false
 		}
 	}
 	return true

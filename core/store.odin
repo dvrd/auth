@@ -292,20 +292,30 @@ store_valid :: proc(s: Store) -> bool {
 	)
 }
 token_purpose_text :: proc(p: Token_Purpose) -> string {
-	switch p {case .Verify:
-		return "verify"; case .Magic:
-		return "magic"; case .Reset:
-		return "reset"; case .Email_Change:
-		return "email_change"; case:
+	switch p {
+	case .Verify:
+		return "verify"
+	case .Magic:
+		return "magic"
+	case .Reset:
+		return "reset"
+	case .Email_Change:
+		return "email_change"
+	case:
 		return ""
 	}
 }
 account_action_text :: proc(a: Account_Action) -> string {
-	switch a {case .Password:
-		return "password"; case .Delete:
-		return "delete"; case .Logout_All:
-		return "logout_all"; case .Unlink:
-		return "unlink"; case:
+	switch a {
+	case .Password:
+		return "password"
+	case .Delete:
+		return "delete"
+	case .Logout_All:
+		return "logout_all"
+	case .Unlink:
+		return "unlink"
+	case:
 		return ""
 	}
 }

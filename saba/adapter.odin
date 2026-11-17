@@ -4,8 +4,8 @@ import core "../core"
 import mapping "../http"
 import "core:fmt"
 import "core:mem"
-import "core:strings"
 import "core:net"
+import "core:strings"
 import "core:time"
 import server "shared:saba/core"
 
@@ -15,19 +15,25 @@ system_clock :: proc() -> core.Clock {
 handles :: proc(request: ^server.Request) -> bool {
 	if request == nil {
 		return false
-	}; _, ok := mapping.match(request.method, request.path); return ok
+	}
+	_, ok := mapping.match(request.method, request.path)
+	return ok
 }
 // Service and all of its host-owned dependencies outlive active requests.
 handler :: proc(
 	data: rawptr,
 	conn: ^server.Connection,
 	request: ^server.Request,
-) -> server.Response {return handle(cast(^core.Service)data, conn, request)}
+) -> server.Response {
+	return handle(cast(^core.Service)data, conn, request)
+}
+
 // Adapter is an optional host-owned service/resolver bundle for server.handler_data.
 Adapter :: struct {
 	service:  ^core.Service,
 	identity: Identity_Resolver,
 }
+
 adapter_handler :: proc(
 	data: rawptr,
 	conn: ^server.Connection,
@@ -35,22 +41,16 @@ adapter_handler :: proc(
 ) -> server.Response {
 	adapter := cast(^Adapter)data
 	if adapter == nil do return {status = .Internal_Server_Error}
-	return handle_with_identity(adapter.service, conn, request, adapter.identity)
+	return handle(adapter.service, conn, request, adapter.identity)
 }
 
+// The peer identity is the socket address unless resolver says otherwise. Never
+// derive it from forwarded headers without a trusted-proxy policy.
 handle :: proc(
 	service: ^core.Service,
 	conn: ^server.Connection,
 	request: ^server.Request,
-) -> server.Response {
-	return handle_with_identity(service, conn, request, {})
-}
-
-handle_with_identity :: proc(
-	service: ^core.Service,
-	conn: ^server.Connection,
-	request: ^server.Request,
-	resolver: Identity_Resolver,
+	resolver := Identity_Resolver{},
 ) -> server.Response {
 	if service == nil || conn == nil || request == nil || service.clock.now_unix == nil {
 		return {status = .Internal_Server_Error}
@@ -63,18 +63,6 @@ handle_with_identity :: proc(
 		now_unix      = service.clock.now_unix(service.clock.data),
 		now_tick      = time.tick_now(),
 	}
-	return handle_with_call(service, call, request)
-}
-// Explicit host identity is useful for non-socket hosts/tests. Never derive it
-// from untrusted forwarded headers without a separate trusted-proxy policy.
-handle_with_call :: proc(
-	service: ^core.Service,
-	call: core.Call,
-	request: ^server.Request,
-) -> server.Response {
-	if request == nil {
-		return {status = .Internal_Server_Error}
-	}
 	mapped := mapping.Request {
 		allocator          = request.allocator,
 		method             = request.method,
@@ -85,18 +73,21 @@ handle_with_call :: proc(
 		has_content_length = request.has_content_length || request.chunked,
 	}
 	response := mapping.handle(service, call, &mapped)
-	if mapped.route.pattern != "" {
-		request.route = mapped.route.pattern
-	}
+	if mapped.route.pattern != "" do request.route = mapped.route.pattern
 	return {status = response.status, headers = response.headers, body = response.body}
 }
 
 // Resolve on the connection owner and copy out of socket/stack/request storage.
 // allocator must belong to the caller; an offload job supplies its own arena.
 resolve_identity :: proc(
-	conn: ^server.Connection, request: ^server.Request, resolver: Identity_Resolver,
+	conn: ^server.Connection,
+	request: ^server.Request,
+	resolver: Identity_Resolver,
 	allocator: mem.Allocator,
-) -> (string, server.HTTP_Status) {
+) -> (
+	string,
+	server.HTTP_Status,
+) {
 	if conn == nil || request == nil do return "", .Internal_Server_Error
 	peer, error := net.peer_endpoint(conn.socket)
 	if error != .None do return "", .Internal_Server_Error
@@ -141,6 +132,27 @@ MAX_PROXY_RANGES :: 64
 MAX_FORWARDED_HOPS :: 32
 MAX_FORWARDED_BYTES :: 2048
 
+@(private)
+is_digit :: proc(c: rune) -> bool {
+	return c >= '0' && c <= '9'
+}
+
+@(private)
+is_hex_digit :: proc(c: rune) -> bool {
+	return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// One to three decimal digits with no leading zero: an IPv4 octet or CIDR width.
+@(private)
+short_decimal :: proc(text: string) -> (value: int, ok: bool) {
+	if len(text) == 0 || len(text) > 3 || (len(text) > 1 && text[0] == '0') do return
+	for c in text {
+		if !is_digit(c) do return 0, false
+		value = value * 10 + int(c - '0')
+	}
+	return value, true
+}
+
 // Only bare IP literals are accepted: no port, brackets, zone, hostname,
 // abbreviated IPv4, leading-zero IPv4 octets, quoting or obfuscated identifiers.
 @(private)
@@ -148,13 +160,7 @@ ip_literal :: proc(text: string) -> (net.Address, bool) {
 	if len(text) == 0 || len(text) > 45 do return nil, false
 	if strings.contains(text, ":") {
 		for c in text {
-			if !((c >= '0' && c <= '9') ||
-				   (c >= 'a' && c <= 'f') ||
-				   (c >= 'A' && c <= 'F') ||
-				   c == ':' ||
-				   c == '.') {
-				return nil, false
-			}
+			if !is_hex_digit(c) && c != ':' && c != '.' do return nil, false
 		}
 		if strings.contains(text, ".") {
 			_, ok := ip_literal(text[strings.last_index(text, ":") + 1:])
@@ -170,13 +176,8 @@ ip_literal :: proc(text: string) -> (net.Address, bool) {
 		if (i < 3 && end < 0) || (i == 3 && end >= 0) do return nil, false
 		part := remaining
 		if end >= 0 do part = remaining[:end]
-		if len(part) == 0 || len(part) > 3 || (len(part) > 1 && part[0] == '0') do return nil, false
-		n := 0
-		for c in part {
-			if c < '0' || c > '9' do return nil, false
-			n = n * 10 + int(c - '0')
-		}
-		if n > 255 do return nil, false
+		n, ok := short_decimal(part)
+		if !ok || n > 255 do return nil, false
 		address[i] = u8(n)
 		if end >= 0 do remaining = remaining[end + 1:]
 	}
@@ -202,14 +203,10 @@ canonical_address :: proc(address: net.Address) -> net.Address {
 parse_proxy_range :: proc(cidr: string) -> (Proxy_Range, bool) {
 	separator := strings.index(cidr, "/")
 	if separator < 0 do return {}, false
-	address, ok := ip_literal(cidr[:separator]); if !ok do return {}, false
-	width := cidr[separator + 1:]
-	if len(width) == 0 || len(width) > 3 || (len(width) > 1 && width[0] == '0') do return {}, false
-	bits := 0
-	for c in width {
-		if c < '0' || c > '9' do return {}, false
-		bits = bits * 10 + int(c - '0')
-	}
+	address, ok := ip_literal(cidr[:separator])
+	if !ok do return {}, false
+	bits, bits_ok := short_decimal(cidr[separator + 1:])
+	if !bits_ok do return {}, false
 	maximum := 32
 	if _, v6 := address.(net.IP6_Address); v6 do maximum = 128
 	if bits > maximum do return {}, false
@@ -253,14 +250,16 @@ proxy_policy_valid :: proc(policy: ^Trusted_Proxy_Policy) -> bool {
 proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	switch network in item.address {
 	case net.IP4_Address:
-		candidate, ok := address.(net.IP4_Address); if !ok do return false
+		candidate, ok := address.(net.IP4_Address)
+		if !ok do return false
 		for i in 0 ..< 4 {
 			width := clamp(item.bits - i * 8, 0, 8)
 			mask := u8(u32(0xff) << u32(8 - width))
 			if candidate[i] & mask != network[i] & mask do return false
 		}
 	case net.IP6_Address:
-		candidate, ok := address.(net.IP6_Address); if !ok do return false
+		candidate, ok := address.(net.IP6_Address)
+		if !ok do return false
 		for i in 0 ..< 8 {
 			width := clamp(item.bits - i * 16, 0, 16)
 			mask := u16(u32(0xffff) << u32(16 - width))
@@ -317,8 +316,10 @@ resolve_trusted_proxy :: proc(
 			part := remaining
 			if end >= 0 do part = remaining[:end]
 			if count == max_hops do return nil, false
-			address, ok := ip_literal(strings.trim(part, " \t")); if !ok do return nil, false
-			addresses[count] = canonical_address(address); count += 1
+			address, ok := ip_literal(strings.trim(part, " \t"))
+			if !ok do return nil, false
+			addresses[count] = canonical_address(address)
+			count += 1
 			if end < 0 do break
 			remaining = remaining[end + 1:]
 		}

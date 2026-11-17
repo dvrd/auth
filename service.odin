@@ -1,6 +1,7 @@
 package auth
 
 import "base:runtime"
+import core "core"
 import tls_api "core:crypto/tls"
 import "core:crypto/x509"
 import "core:fmt"
@@ -11,7 +12,6 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import core "core"
 import mapping "http"
 import http "shared:http"
 import db "shared:kakunou"
@@ -76,7 +76,11 @@ https_exchange :: proc(
 	}
 	headers: [3]http.Header
 	count := 0
-	for field in ([]http.Header{{"Content-Type", content_type}, {"Accept", accept}, {"Authorization", authorization}}) {
+	for field in ([]http.Header {
+			{"Content-Type", content_type},
+			{"Accept", accept},
+			{"Authorization", authorization},
+		}) {
 		if field.value == "" do continue
 		headers[count] = field
 		count += 1
@@ -101,7 +105,9 @@ https_exchange :: proc(
 		context.allocator,
 	)
 	defer surf.response_destroy(&call)
-	if error.kind != .None || len(call.header_storage) > HTTPS_HEADER_LIMIT || len(call.body) > HTTPS_BODY_LIMIT {
+	if error.kind != .None ||
+	   len(call.header_storage) > HTTPS_HEADER_LIMIT ||
+	   len(call.body) > HTTPS_BODY_LIMIT {
 		return
 	}
 	copied, copy_error := make([]byte, len(call.body), context.temp_allocator)

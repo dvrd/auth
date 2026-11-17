@@ -6,7 +6,9 @@ import "core:testing"
 // are host-owned; this suite requires no SQL driver or HTTP server.
 verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context) {
 	assert(auth.store_valid(store))
-	now := scope.clock.now_unix(scope.clock.data); ops := store.ops; data := store.data
+	now := scope.clock.now_unix(scope.clock.data)
+	ops := store.ops
+	data := store.data
 	id, user, outcome := ops.create_password_account(
 		data,
 		scope,
@@ -23,7 +25,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 	assert(read.kind == .Ok && found && account.id == id)
 	account, found, read = ops.find_account_by_id(data, scope, id)
 	assert(read.kind == .Ok && found && account.user_id == user)
-	providers, pread := ops.account_providers(data, scope, id); assert(pread.kind == .Ok)
+	providers, pread := ops.account_providers(data, scope, id)
+	assert(pread.kind == .Ok)
 	for present in providers {testing.expect(t, !present)}
 	first, token, created := ops.create_session(
 		data,
@@ -38,7 +41,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		data,
 		scope,
 		{account_id = id, now = now, password_snapshot = "fixture-hash"},
-	); assert(second_outcome.kind == .Ok)
+	)
+	assert(second_outcome.kind == .Ok)
 	proof := auth.Account_Proof {
 		session_id    = first.id,
 		account_id    = id,
@@ -49,7 +53,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		data,
 		scope,
 		{account_id = id, current_id = first.id, now = now},
-	); assert(list.kind == .Ok && len(rows) == 2)
+	)
+	assert(list.kind == .Ok && len(rows) == 2)
 	testing.expect_value(
 		t,
 		ops.revoke_owned_session(data, scope, {proof = proof, id = second.id, now = now}).kind,
@@ -65,7 +70,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		data,
 		scope,
 		{raw = raw, purpose = .Verify, now = now},
-	); testing.expect_value(t, redeemed.kind, .Ok)
+	)
+	testing.expect_value(t, redeemed.kind, .Ok)
 	_, _, twice := ops.redeem_email_token(data, scope, {raw = raw, purpose = .Verify, now = now})
 	testing.expect_value(t, twice.kind, .Not_Found)
 	// A new provider account gets one authorization code, consumed exactly once.
@@ -102,7 +108,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 			challenge = "challenge",
 			now = now,
 		},
-	); assert(code_result.kind == .Ok && bearer != "")
+	)
+	assert(code_result.kind == .Ok && bearer != "")
 	empty, empty_token, code_twice := ops.redeem_authorization(
 		data,
 		scope,
@@ -158,7 +165,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 			now = now,
 			proof = proof,
 		},
-	); testing.expect_value(t, linked_twice.kind, .Not_Found)
+	)
+	testing.expect_value(t, linked_twice.kind, .Not_Found)
 	providers, pread = ops.account_providers(data, scope, id)
 	assert(pread.kind == .Ok && providers[.GitHub])
 	testing.expect_value(
@@ -170,7 +178,8 @@ verify_store :: proc(t: ^testing.T, store: auth.Store, scope: auth.Store_Context
 		data,
 		scope,
 		{account_id = id, now = now, password_snapshot = "fixture-hash"},
-	); assert(third_result.kind == .Ok)
+	)
+	assert(third_result.kind == .Ok)
 	proof = {
 		session_id    = third.id,
 		account_id    = id,

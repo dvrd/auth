@@ -7,11 +7,7 @@ import db "shared:kakunou"
 // regain authority afterward. Re-check its session and password snapshot under
 // the mutation transaction's database lock.
 @(private)
-check_proof :: proc(
-	database: ^db.SQLite_DB,
-	proof: core.Account_Proof,
-	now: i64,
-) -> Outcome {
+check_proof :: proc(database: ^db.SQLite_DB, proof: core.Account_Proof, now: i64) -> Outcome {
 	if proof.reauth_until < 0 || (proof.reauth_until > 0 && now > proof.reauth_until) {
 		return {kind = .Not_Found}
 	}
@@ -290,19 +286,24 @@ account_providers :: proc(
 	outcome: Outcome,
 ) {
 	for p in Provider {
-		name, bind := one_text(provider_name(p)); if bind.kind != .Ok {
+		name, bind := one_text(provider_name(p))
+		if bind.kind != .Ok {
 			return {}, bind
-		}; count: i64
+		}
+		count: i64
 		_, read := fetch(
 			database,
 			"SELECT COUNT(*) FROM identities WHERE account_id=? AND provider=?;",
 			{id, name},
 			&count,
 			decode_count,
-		); if read.kind != .Ok {
+		)
+		if read.kind != .Ok {
 			return {}, read
-		}; result[p] = count > 0
-	}; return result, {}
+		}
+		result[p] = count > 0
+	}
+	return result, {}
 }
 list_sessions :: proc(
 	database: ^db.SQLite_DB,
@@ -316,9 +317,11 @@ list_sessions :: proc(
 		"SELECT id,created_at,last_seen_at,expires_at,id=? FROM sessions WHERE account_id=? AND expires_at>? AND last_seen_at>? ORDER BY last_seen_at DESC LIMIT 100;",
 		{input.current_id, input.account_id, input.now, input.now - SESSION_IDLE_SECONDS},
 		decode_active_session,
-	); if error.kind != .None {
+	)
+	if error.kind != .None {
 		return nil, {kind = .Failed, err = error}
-	}; return rows, {}
+	}
+	return rows, {}
 }
 
 Email_Token_Row :: struct {

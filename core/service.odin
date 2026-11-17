@@ -111,12 +111,19 @@ admit_request :: proc(s: ^Service, c: Call, mutation: bool) -> (Call, Failure) {
 			return c, {kind = .Rate_Limited, code = "rate_limited"}
 		}
 	}
-	result := c; result._admitted = true; result._admitted_mutation = mutation
-	result._admitted_service = s; result._admitted_peer = c.peer_identity
-	result._admitted_unix = c.now_unix; result._admitted_tick = c.now_tick
+	result := c
+	result._admitted = true
+	result._admitted_mutation = mutation
+	result._admitted_service = s
+	result._admitted_peer = c.peer_identity
+	result._admitted_unix = c.now_unix
+	result._admitted_tick = c.now_tick
 	return result, {}
 }
-admit :: proc(s: ^Service, c: Call, m: bool) -> Failure {_, e := admit_request(s, c, m); return e}
+admit :: proc(s: ^Service, c: Call, m: bool) -> Failure {
+	_, e := admit_request(s, c, m)
+	return e
+}
 account_limit :: proc(s: ^Service, c: Call, email: string) -> bool {
 	return rate_allow(
 		&s.config.limiter,
@@ -132,7 +139,8 @@ find_authenticated :: proc(s: ^Service, c: Call, token: string) -> (Session_Reco
 	if token == "" {
 		return {}, {kind = .Unauthorized, code = "unauthorized"}
 	}
-	hash := token_hash(token, c.allocator); if hash == "" {
+	hash := token_hash(token, c.allocator)
+	if hash == "" {
 		return {}, {kind = .Store_Failed, code = "server_error"}
 	}
 	row, found, o := s.store.ops.find_session(
@@ -142,9 +150,11 @@ find_authenticated :: proc(s: ^Service, c: Call, token: string) -> (Session_Reco
 	)
 	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; if !found {
+	}
+	if !found {
 		return {}, {kind = .Unauthorized, code = "unauthorized"}
-	}; return row, {}
+	}
+	return row, {}
 }
 proof_for :: proc(
 	s: ^Service,
@@ -155,7 +165,8 @@ proof_for :: proc(
 	Account_Proof,
 	Failure,
 ) {
-	session, e := find_authenticated(s, c, token); if e.kind != .None {
+	session, e := find_authenticated(s, c, token)
+	if e.kind != .None {
 		return {}, e
 	}
 	a, found, o := s.store.ops.find_account_by_id(
@@ -165,7 +176,8 @@ proof_for :: proc(
 	)
 	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; if !found {
+	}
+	if !found {
 		return {}, {kind = .Unauthorized, code = "unauthorized"}
 	}
 	until: i64
@@ -175,7 +187,8 @@ proof_for :: proc(
 				return {}, {kind = .Unauthorized, code = "invalid_credentials"}
 			}
 		} else {
-			until = session.created_at + 300; if until < current_time(s) {
+			until = session.created_at + 300
+			if until < current_time(s) {
 				return {}, {kind = .Unauthorized, code = "reauthentication_required"}
 			}
 		}
@@ -202,10 +215,12 @@ create_account :: proc(s: ^Service, c: Call, input: Account_Input) -> (Account_V
 	_, exists, o := s.store.ops.find_account_by_email(s.store.data, store_context(s, c), email)
 	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; if exists {
+	}
+	if exists {
 		return {}, {kind = .Conflict, code = "email_exists"}
 	}
-	hash, ok := hash_password(input.password, c.allocator); if !ok {
+	hash, ok := hash_password(input.password, c.allocator)
+	if !ok {
 		return {}, {kind = .Store_Failed, code = "server_error"}
 	}
 	id, user, created := s.store.ops.create_password_account(
@@ -215,7 +230,8 @@ create_account :: proc(s: ^Service, c: Call, input: Account_Input) -> (Account_V
 	)
 	if created.kind == .Conflict {
 		return {}, {kind = .Conflict, code = "email_exists"}
-	}; if created.kind != .Ok {
+	}
+	if created.kind != .Ok {
 		return {}, store_failure(created)
 	}
 	sent := false
@@ -224,7 +240,8 @@ create_account :: proc(s: ^Service, c: Call, input: Account_Input) -> (Account_V
 			s.store.data,
 			store_context(s, c),
 			{account_id = id, email = email, purpose = .Verify, now = current_time(s)},
-		); if issued.kind == .Ok && token != "" {
+		)
+		if issued.kind == .Ok && token != "" {
 			sent = send_account_link(s, c, email, .Verify, token)
 		}
 	}
@@ -234,7 +251,9 @@ create_session :: proc(s: ^Service, c: Call, input: Session_Input) -> (Session_R
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
 	}
-	email, valid := normalize_email(input.email, c.allocator); a: Account_Row; found: bool
+	email, valid := normalize_email(input.email, c.allocator)
+	a: Account_Row
+	found: bool
 	if valid {
 		o: Store_Outcome
 		a, found, o = s.store.ops.find_account_by_email(s.store.data, store_context(s, c), email)
@@ -256,21 +275,27 @@ create_session :: proc(s: ^Service, c: Call, input: Session_Input) -> (Session_R
 	)
 	if o.kind == .Not_Found {
 		return {}, {kind = .Unauthorized, code = "invalid_credentials"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; return {session = row, token = token}, {}
+	}
+	return {session = row, token = token}, {}
 }
 restore_session :: proc(s: ^Service, c: Call, token: string) -> (Session_Record, Failure) {
 	if e := admit(s, c, false); e.kind != .None {
 		return {}, e
-	}; return find_authenticated(s, c, token)
+	}
+	return find_authenticated(s, c, token)
 }
 end_session :: proc(s: ^Service, c: Call, token: string) -> Failure {
 	if e := admit(s, c, true); e.kind != .None {
 		return e
-	}; row, e := find_authenticated(s, c, token); if e.kind == .Unauthorized {
+	}
+	row, e := find_authenticated(s, c, token)
+	if e.kind == .Unauthorized {
 		return {}
-	}; if e.kind != .None {
+	}
+	if e.kind != .None {
 		return e
 	}
 	o := s.store.ops.delete_session(
@@ -280,12 +305,14 @@ end_session :: proc(s: ^Service, c: Call, token: string) -> Failure {
 	)
 	if o.kind != .Ok && o.kind != .Not_Found {
 		return store_failure(o)
-	}; return {}
+	}
+	return {}
 }
 end_session_id :: proc(s: ^Service, c: Call, token: string, id: i64) -> Failure {
 	if e := admit(s, c, true); e.kind != .None {
 		return e
-	}; if id <= 0 || token == "" {
+	}
+	if id <= 0 || token == "" {
 		return {kind = .Not_Found, code = "not_found"}
 	}
 	o := s.store.ops.delete_session(
@@ -295,31 +322,39 @@ end_session_id :: proc(s: ^Service, c: Call, token: string, id: i64) -> Failure 
 	)
 	if o.kind == .Not_Found {
 		return {kind = .Not_Found, code = "not_found"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return store_failure(o)
-	}; return {}
+	}
+	return {}
 }
 list_sessions :: proc(s: ^Service, c: Call, token: string) -> ([]Active_Session, Failure) {
 	if e := admit(s, c, false); e.kind != .None {
 		return nil, e
-	}; row, e := find_authenticated(s, c, token); if e.kind != .None {
+	}
+	row, e := find_authenticated(s, c, token)
+	if e.kind != .None {
 		return nil, e
 	}
 	rows, o := s.store.ops.list_sessions(
 		s.store.data,
 		store_context(s, c),
 		{account_id = row.account_id, current_id = row.id, now = current_time(s)},
-	); if o.kind != .Ok {
+	)
+	if o.kind != .Ok {
 		return nil, store_failure(o)
-	}; return rows, {}
+	}
+	return rows, {}
 }
 revoke_session :: proc(s: ^Service, c: Call, token: string, id: i64) -> (bool, Failure) {
 	if e := admit(s, c, true); e.kind != .None {
 		return false, e
-	}; if id <= 0 {
+	}
+	if id <= 0 {
 		return false, {kind = .Not_Found, code = "not_found"}
 	}
-	p, e := proof_for(s, c, token, "", false); if e.kind != .None {
+	p, e := proof_for(s, c, token, "", false)
+	if e.kind != .None {
 		return false, e
 	}
 	o := s.store.ops.revoke_owned_session(
@@ -329,29 +364,36 @@ revoke_session :: proc(s: ^Service, c: Call, token: string, id: i64) -> (bool, F
 	)
 	if o.kind == .Not_Found {
 		return false, {kind = .Not_Found, code = "not_found"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return false, store_failure(o)
-	}; return p.session_id == id, {}
+	}
+	return p.session_id == id, {}
 }
 account :: proc(s: ^Service, c: Call, token: string) -> (Account_Result, Failure) {
 	if e := admit(s, c, false); e.kind != .None {
 		return {}, e
-	}; row, e := find_authenticated(s, c, token); if e.kind != .None {
+	}
+	row, e := find_authenticated(s, c, token)
+	if e.kind != .None {
 		return {}, e
 	}
 	a, found, o := s.store.ops.find_account_by_id(
 		s.store.data,
 		store_context(s, c),
 		row.account_id,
-	); if o.kind != .Ok {
+	)
+	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; if !found {
+	}
+	if !found {
 		return {}, {kind = .Unauthorized, code = "unauthorized"}
 	}
 	providers, read := s.store.ops.account_providers(s.store.data, store_context(s, c), a.id)
 	if read.kind != .Ok {
 		return {}, store_failure(read)
-	}; return {account = a, providers = providers}, {}
+	}
+	return {account = a, providers = providers}, {}
 }
 mutate_account :: proc(
 	s: ^Service,
@@ -362,12 +404,14 @@ mutate_account :: proc(
 ) -> Failure {
 	if e := admit(s, c, true); e.kind != .None {
 		return e
-	}; if account_action_text(action) == "" {
+	}
+	if account_action_text(action) == "" {
 		return {kind = .Invalid_Input, code = "invalid_request"}
 	}
 	if action == .Password && !password_ok(value) {
 		return {kind = .Invalid_Input, code = "invalid_password"}
-	}; if action == .Delete && value != "DELETE" {
+	}
+	if action == .Delete && value != "DELETE" {
 		return {kind = .Invalid_Input, code = "confirmation_required"}
 	}
 	if action == .Unlink {
@@ -375,13 +419,18 @@ mutate_account :: proc(
 			return {kind = .Not_Found, code = "not_found"}
 		}
 	}
-	p, e := proof_for(s, c, token, password, action != .Logout_All); if e.kind != .None {
+	p, e := proof_for(s, c, token, password, action != .Logout_All)
+	if e.kind != .None {
 		return e
-	}; stored := value
+	}
+	stored := value
 	if action == .Password {
 		if p.password_hash == "" {
 			return {kind = .Invalid_Input, code = "use_password_reset"}
-		}; ok: bool; stored, ok = hash_password(value, c.allocator); if !ok {
+		}
+		ok: bool
+		stored, ok = hash_password(value, c.allocator)
+		if !ok {
 			return {kind = .Store_Failed, code = "server_error"}
 		}
 	}
@@ -392,11 +441,14 @@ mutate_account :: proc(
 	)
 	if o.kind == .Not_Found {
 		return {kind = .Unauthorized, code = "unauthorized"}
-	}; if o.kind == .Conflict {
+	}
+	if o.kind == .Conflict {
 		return {kind = .Conflict, code = "last_login_method"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return store_failure(o)
-	}; return {}
+	}
+	return {}
 }
 
 send_account_link :: proc(
@@ -408,12 +460,18 @@ send_account_link :: proc(
 ) -> bool {
 	if s.mail.send == nil {
 		return false
-	}; path, action: string
-	switch p {case .Verify:
-		path, action = "/verifyEmail", "Verify your email"; case .Magic:
-		path, action = "/magicLink", "Log in"; case .Reset:
-		path, action = "/resetPassword", "Reset your password"; case .Email_Change:
-		path, action = "/confirmEmail", "Confirm your new email"; case:
+	}
+	path, action: string
+	switch p {
+	case .Verify:
+		path, action = "/verifyEmail", "Verify your email"
+	case .Magic:
+		path, action = "/magicLink", "Log in"
+	case .Reset:
+		path, action = "/resetPassword", "Reset your password"
+	case .Email_Change:
+		path, action = "/confirmEmail", "Confirm your new email"
+	case:
 		return false
 	}
 	body := fmt.aprintf(
@@ -429,14 +487,18 @@ send_account_link :: proc(
 request_email :: proc(s: ^Service, c: Call, email_text: string, p: Token_Purpose) -> Failure {
 	if e := admit(s, c, true); e.kind != .None {
 		return e
-	}; if p == .Email_Change || token_purpose_text(p) == "" {
+	}
+	if p == .Email_Change || token_purpose_text(p) == "" {
 		return {kind = .Invalid_Input, code = "invalid_request"}
 	}
-	email, valid := normalize_email(email_text, c.allocator); if !valid {
+	email, valid := normalize_email(email_text, c.allocator)
+	if !valid {
 		return {kind = .Invalid_Input, code = "invalid_email"}
-	}; if !account_limit(s, c, email) {
+	}
+	if !account_limit(s, c, email) {
 		return {kind = .Rate_Limited, code = "rate_limited"}
-	}; if s.mail.send == nil {
+	}
+	if s.mail.send == nil {
 		return {kind = .Mail_Unavailable, code = "email_unavailable"}
 	}
 	a, found, o := s.store.ops.find_account_by_email(s.store.data, store_context(s, c), email)
@@ -448,12 +510,15 @@ request_email :: proc(s: ^Service, c: Call, email_text: string, p: Token_Purpose
 			s.store.data,
 			store_context(s, c),
 			{account_id = a.id, email = email, purpose = p, now = current_time(s)},
-		); if issued.kind != .Ok {
+		)
+		if issued.kind != .Ok {
 			return store_failure(issued)
-		}; if token != "" {
+		}
+		if token != "" {
 			_ = send_account_link(s, c, email, p, token)
 		}
-	}; return {}
+	}
+	return {}
 }
 redeem_email :: proc(
 	s: ^Service,
@@ -466,13 +531,18 @@ redeem_email :: proc(
 ) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
-	}; if token_purpose_text(p) == "" || !challenge_ok_value(token) {
+	}
+	if token_purpose_text(p) == "" || !challenge_ok_value(token) {
 		return {}, {kind = .Invalid_Input, code = "invalid_or_expired_link"}
 	}
-	hash := ""; if p == .Reset {
+	hash := ""
+	if p == .Reset {
 		if !password_ok(password) {
 			return {}, {kind = .Invalid_Input, code = "invalid_password"}
-		}; ok: bool; hash, ok = hash_password(password, c.allocator); if !ok {
+		}
+		ok: bool
+		hash, ok = hash_password(password, c.allocator)
+		if !ok {
 			return {}, {kind = .Store_Failed, code = "server_error"}
 		}
 	}
@@ -483,29 +553,38 @@ redeem_email :: proc(
 	)
 	if o.kind == .Not_Found {
 		return {}, {kind = .Invalid_Input, code = "invalid_or_expired_link"}
-	}; if o.kind == .Conflict {
+	}
+	if o.kind == .Conflict {
 		return {}, {kind = .Conflict, code = "email_exists"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; return {session = row, token = result}, {}
+	}
+	return {session = row, token = result}, {}
 }
 change_email :: proc(s: ^Service, c: Call, token, password, email_text: string) -> Failure {
 	if e := admit(s, c, true); e.kind != .None {
 		return e
-	}; email, valid := normalize_email(email_text, c.allocator); if !valid {
+	}
+	email, valid := normalize_email(email_text, c.allocator)
+	if !valid {
 		return {kind = .Invalid_Input, code = "invalid_email"}
-	}; if !account_limit(s, c, email) {
+	}
+	if !account_limit(s, c, email) {
 		return {kind = .Rate_Limited, code = "rate_limited"}
 	}
-	p, e := proof_for(s, c, token, password, true); if e.kind != .None {
+	p, e := proof_for(s, c, token, password, true)
+	if e.kind != .None {
 		return e
-	}; if s.mail.send == nil {
+	}
+	if s.mail.send == nil {
 		return {kind = .Mail_Unavailable, code = "email_unavailable"}
 	}
 	_, exists, o := s.store.ops.find_account_by_email(s.store.data, store_context(s, c), email)
 	if o.kind != .Ok {
 		return store_failure(o)
-	}; if exists {
+	}
+	if exists {
 		return {kind = .Conflict, code = "email_exists"}
 	}
 	raw, issued := s.store.ops.issue_email_token(
@@ -521,9 +600,12 @@ change_email :: proc(s: ^Service, c: Call, token, password, email_text: string) 
 	)
 	if issued.kind == .Not_Found {
 		return {kind = .Unauthorized, code = "unauthorized"}
-	}; if issued.kind != .Ok {
+	}
+	if issued.kind != .Ok {
 		return store_failure(issued)
-	}; if raw != "" && !send_account_link(s, c, email, .Email_Change, raw) {
+	}
+	if raw != "" && !send_account_link(s, c, email, .Email_Change, raw) {
 		return {kind = .Mail_Unavailable, code = "email_unavailable"}
-	}; return {}
+	}
+	return {}
 }

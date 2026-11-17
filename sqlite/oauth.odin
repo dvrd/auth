@@ -1,7 +1,7 @@
 package auth_sqlite
 
-import db "shared:kakunou"
 import core "../core"
+import db "shared:kakunou"
 
 insert_identity :: proc(
 	database: ^db.SQLite_DB,

@@ -3,14 +3,14 @@ package auth_core
 import "core:crypto"
 import "core:crypto/hash"
 import "core:crypto/pbkdf2"
+import "core:crypto/rsa"
 import "core:encoding/base64"
+import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
-import "core:unicode/utf8"
-import "core:crypto/rsa"
-import "core:encoding/json"
 import "core:sync"
+import "core:unicode/utf8"
 
 PASSWORD_ITERATIONS :: u32(600_000)
 PASSWORD_MIN :: 12
@@ -22,38 +22,7 @@ SESSION_IDLE_SECONDS :: i64(7 * 24 * 60 * 60)
 DUMMY_SALT := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
 DUMMY_DIGEST := [32]byte {
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
-	0xa5,
+	0 ..< 32 = 0xa5,
 }
 
 random_token :: proc(allocator: mem.Allocator) -> (token: string, ok: bool) {
@@ -194,7 +163,7 @@ parse_password_hash :: proc(
 parse_i64 :: proc(value: string) -> (parsed: i64, ok: bool) {
 	if value == "" do return
 	for character in value {
-		if character < '0' || character > '9' do return
+		if !is_digit(character) do return
 		digit := i64(character - '0')
 		if parsed > (max(i64) - digit) / 10 do return
 		parsed = parsed * 10 + digit

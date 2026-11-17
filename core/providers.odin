@@ -345,6 +345,16 @@ token_url :: proc(provider: Provider) -> string {
 	return ""
 }
 
+// RFC 3986 unreserved characters pass through percent-encoding untouched.
+@(private)
+is_unreserved :: proc(character: rune) -> bool {
+	switch character {
+	case '-', '.', '_', '~':
+		return true
+	}
+	return is_alphanumeric(character)
+}
+
 escape_query :: proc(value: string, allocator: mem.Allocator) -> string {
 	if strings.contains_rune(value, 0) do return ""
 	encoded, err := make([]byte, len(value) * 3, allocator)
@@ -353,15 +363,7 @@ escape_query :: proc(value: string, allocator: mem.Allocator) -> string {
 	used := 0
 	for i in 0 ..< len(value) {
 		character := value[i]
-		unreserved :=
-			(character >= 'A' && character <= 'Z') ||
-			(character >= 'a' && character <= 'z') ||
-			(character >= '0' && character <= '9') ||
-			character == '-' ||
-			character == '.' ||
-			character == '_' ||
-			character == '~'
-		if unreserved {
+		if is_unreserved(rune(character)) {
 			encoded[used] = character
 			used += 1
 			continue
@@ -468,14 +470,17 @@ begin_authorization :: proc(
 ) {
 	if f := admit(s, c, true); f.kind != .None {
 		return {}, f
-	}; cfg := s.config
+	}
+	cfg := s.config
 	if cfg.public_origin == "" || cfg.client_id == "" {
 		return {}, {kind = .Missing_Dependency, code = "server_error"}
 	}
 	if redirect_allowed(cfg, i.redirect_uri) {
-		r.redirect_uri = i.redirect_uri; r.state = i.state
+		r.redirect_uri = i.redirect_uri
+		r.state = i.state
 	}
-	p, ready := provider_ready(cfg, i.provider); if i.provider != "" && !ready {
+	p, ready := provider_ready(cfg, i.provider)
+	if i.provider != "" && !ready {
 		return r, {kind = .Not_Found, code = "not_found"}
 	}
 	if i.response_type != "" && i.response_type != "code" {
@@ -490,7 +495,8 @@ begin_authorization :: proc(
 	   !challenge_ok_value(i.code_challenge) {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
-	raw, ok := random_token(c.allocator); verifier, vok := random_token(c.allocator)
+	raw, ok := random_token(c.allocator)
+	verifier, vok := random_token(c.allocator)
 	if !ok || !vok {
 		return r, {kind = .Store_Failed, code = "server_error"}
 	}
@@ -506,7 +512,8 @@ begin_authorization :: proc(
 			verifier = verifier,
 			expires_at = current_time(s) + OAUTH_SECONDS,
 		},
-	); if o.kind != .Ok {
+	)
+	if o.kind != .Ok {
 		return r, store_failure(o)
 	}
 	r.location = authorize_location(
@@ -515,9 +522,12 @@ begin_authorization :: proc(
 		raw,
 		code_challenge(verifier, c.allocator),
 		c.allocator,
-	); if !header_safe(r.location) {
+	)
+	if !header_safe(r.location) {
 		return r, {kind = .Store_Failed, code = "server_error"}
-	}; r.cookie = raw; return r, {}
+	}
+	r.cookie = raw
+	return r, {}
 }
 complete_authorization :: proc(
 	s: ^Service,
@@ -529,18 +539,24 @@ complete_authorization :: proc(
 ) {
 	if f := admit(s, c, true); f.kind != .None {
 		return {}, f
-	}; p, ready := provider_ready(s.config, i.provider); if !ready {
+	}
+	p, ready := provider_ready(s.config, i.provider)
+	if !ready {
 		return {}, {kind = .Not_Found, code = "not_found"}
-	}; if i.cookie == "" {
+	}
+	if i.cookie == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
 	}
 	hash := token_hash(i.cookie, c.allocator)
 	row, found, o := s.store.ops.load_transaction(s.store.data, store_context(s, c), hash)
 	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; if !found {
+	}
+	if !found {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
-	}; r.transaction = row; r.cookie = i.cookie
+	}
+	r.transaction = row
+	r.cookie = i.cookie
 	if i.state != i.cookie {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
@@ -548,7 +564,8 @@ complete_authorization :: proc(
 		removed := s.store.ops.delete_transaction(s.store.data, store_context(s, c), hash)
 		if removed.kind != .Ok {
 			return {}, store_failure(removed)
-		}; return r, {kind = .Invalid_Input, code = "invalid_request"}
+		}
+		return r, {kind = .Invalid_Input, code = "invalid_request"}
 	}
 	if row.provider != provider_name(p) {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
@@ -563,11 +580,13 @@ complete_authorization :: proc(
 				i.upstream_error != "" else \
 				Failure{kind = .Invalid_Input, code = "invalid_request"}
 	}
-	identity, ok := exchange(s, c, p, i.code, row.verifier, hash); if !ok {
+	identity, ok := exchange(s, c, p, i.code, row.verifier, hash)
+	if !ok {
 		removed := s.store.ops.delete_transaction(s.store.data, store_context(s, c), hash)
 		if removed.kind == .Failed {
 			return {}, store_failure(removed)
-		}; return r, {kind = .Provider_Failed, code = "server_error"}
+		}
+		return r, {kind = .Provider_Failed, code = "server_error"}
 	}
 	result, done := s.store.ops.complete_provider_login(
 		s.store.data,
@@ -585,9 +604,12 @@ complete_authorization :: proc(
 	)
 	if done.kind == .Failed {
 		return r, store_failure(done)
-	}; if done.kind != .Ok || result.kind == .Missing {
+	}
+	if done.kind != .Ok || result.kind == .Missing {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}
-	}; r.login = result; return r, {}
+	}
+	r.login = result
+	return r, {}
 }
 redeem_authorization :: proc(
 	s: ^Service,
@@ -599,11 +621,14 @@ redeem_authorization :: proc(
 ) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
-	}; if i.grant_type != "authorization_code" {
+	}
+	if i.grant_type != "authorization_code" {
 		return {}, {kind = .Invalid_Input, code = "unsupported_grant_type"}
-	}; if i.code == "" || i.redirect_uri == "" || i.client_id == "" || i.verifier == "" {
+	}
+	if i.code == "" || i.redirect_uri == "" || i.client_id == "" || i.verifier == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
-	}; if i.client_id != s.config.client_id || s.config.client_id == "" {
+	}
+	if i.client_id != s.config.client_id || s.config.client_id == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_client"}
 	}
 	row, token, o := s.store.ops.redeem_authorization(
@@ -619,38 +644,50 @@ redeem_authorization :: proc(
 	)
 	if o.kind == .Not_Found {
 		return {}, {kind = .Invalid_Input, code = "invalid_grant"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; return {session = row, token = token}, {}
+	}
+	return {session = row, token = token}, {}
 }
 link_identity :: proc(s: ^Service, c: Call, i: Identity_Link_Input) -> (Attach_Result, Failure) {
 	if e := admit(s, c, true); e.kind != .None {
 		return {}, e
-	}; if i.account_id <= 0 || i.state == "" {
+	}
+	if i.account_id <= 0 || i.state == "" {
 		return {}, {kind = .Invalid_Input, code = "invalid_request"}
-	}; if i.cookie == "" {
+	}
+	if i.cookie == "" {
 		return {}, {kind = .Not_Found, code = "not_found"}
 	}
-	open := i.password != ""; p: Account_Proof
+	open := i.password != ""
+	p: Account_Proof
 	if open {
 		a, found, o := s.store.ops.find_account_by_id(
 			s.store.data,
 			store_context(s, c),
 			i.account_id,
-		); if o.kind != .Ok {
+		)
+		if o.kind != .Ok {
 			return {}, store_failure(o)
-		}; if !found {
+		}
+		if !found {
 			return {}, {kind = .Not_Found, code = "not_found"}
-		}; if !check_password(i.password, a.password_hash, c.allocator) {
+		}
+		if !check_password(i.password, a.password_hash, c.allocator) {
 			return {}, {kind = .Unauthorized, code = "invalid_credentials"}
-		}; p = {
+		}
+		p = {
 			account_id    = a.id,
 			password_hash = a.password_hash,
 		}
 	} else {
-		e: Failure; p, e = proof_for(s, c, i.session_token, "", false); if e.kind != .None {
+		e: Failure
+		p, e = proof_for(s, c, i.session_token, "", false)
+		if e.kind != .None {
 			return {}, e
-		}; if p.account_id != i.account_id {
+		}
+		if p.account_id != i.account_id {
 			return {}, {kind = .Unauthorized, code = "invalid_credentials"}
 		}
 	}
@@ -665,11 +702,15 @@ link_identity :: proc(s: ^Service, c: Call, i: Identity_Link_Input) -> (Attach_R
 			open_session = open,
 			proof = p,
 		},
-	); if o.kind == .Not_Found {
+	)
+	if o.kind == .Not_Found {
 		return {}, {kind = .Not_Found, code = "not_found"}
-	}; if o.kind == .Conflict {
+	}
+	if o.kind == .Conflict {
 		return {}, {kind = .Conflict, code = "identity_exists"}
-	}; if o.kind != .Ok {
+	}
+	if o.kind != .Ok {
 		return {}, store_failure(o)
-	}; return r, {}
+	}
+	return r, {}
 }

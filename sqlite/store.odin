@@ -1,14 +1,15 @@
 package auth_sqlite
 
 import core "../core"
-import db "shared:kakunou"
 import strings "core:strings"
 import "core:time"
+import db "shared:kakunou"
 
 store :: proc(database: ^db.SQLite_DB) -> core.Store {
 	if database == nil {
 		return {}
-	}; return {data = database, ops = &STORE_OPS}
+	}
+	return {data = database, ops = &STORE_OPS}
 }
 convert_outcome :: proc(o: Outcome) -> core.Store_Outcome {
 	return {kind = o.kind, driver_code = i32(o.err.sqlite_code)}

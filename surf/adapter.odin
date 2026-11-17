@@ -2,8 +2,8 @@ package auth_surf
 import core "../core"
 import "core:mem"
 import charged "core:mem/budget"
-import budget "core:sync/budget"
 import "core:strings"
+import budget "core:sync/budget"
 import http "shared:http"
 import surf "shared:surf"
 
@@ -34,14 +34,16 @@ exchange :: proc(
 	} else if input.method != "GET" {
 		return 0, nil, false
 	}
-	headers: [3]http.Header; n := 0
+	headers: [3]http.Header
+	n := 0
 	for field in ([]http.Header {
 			{"Content-Type", input.content_type},
 			{"Accept", input.accept},
 			{"Authorization", input.authorization},
 		}) {
 		if field.value != "" {
-			headers[n] = field; n += 1
+			headers[n] = field
+			n += 1
 		}
 	}
 	config := (cast(^Adapter)data).config
@@ -53,7 +55,8 @@ exchange :: proc(
 	}
 	config.max_body_size =
 		min(64 * 1024, config.max_body_size) if config.max_body_size > 0 else 64 * 1024
-	config.max_redirects = 0; config.allow_http = false
+	config.max_redirects = 0
+	config.allow_http = false
 	response, error := surf.execute(
 		{method = method, url = input.url, headers = headers[:n], body = input.body},
 		config,
@@ -85,8 +88,9 @@ covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
 	arena := cast(^mem.Dynamic_Arena)allocator.data
 	scope, managed := charged.allocator_scope(arena.block_allocator)
 	if !managed do return {}, false
-	arrays := []mem.Allocator{
-		arena.used_blocks.allocator, arena.unused_blocks.allocator,
+	arrays := []mem.Allocator {
+		arena.used_blocks.allocator,
+		arena.unused_blocks.allocator,
 		arena.out_band_allocations.allocator,
 	}
 	for source in arrays {

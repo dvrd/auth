@@ -58,16 +58,19 @@ handler :: proc(
 	allocator := mem.dynamic_arena_allocator(&job.arena)
 	peer, status := identity.resolve_identity(conn, request, config.identity, allocator)
 	if status != .None {
-		drop(job); return {status = status}
+		drop(job)
+		return {status = status}
 	}
 	job.peer = peer
 	if !snapshot(job, request) {
-		drop(job); return allocation_failure(request)
+		drop(job)
+		return allocation_failure(request)
 	}
 	work := pool.Work{job, run, drop}
 	response, ok := adapter.response(lane, &work, build, config.timeout)
 	if !ok {
-		drop(job); return allocation_failure(request)
+		drop(job)
+		return allocation_failure(request)
 	}
 	return response
 }
@@ -96,11 +99,13 @@ new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
 	if budget.same_scope(scope, scope) {
 		owner, error := charged.create(scope)
 		if error.kind != .None do return nil
-		binding = owner; allocator = charged.allocator(owner)
+		binding = owner
+		allocator = charged.allocator(owner)
 	}
 	job, error := new(Job, allocator)
 	if error != nil || job == nil {
-		charged.release(&binding); return nil
+		charged.release(&binding)
+		return nil
 	}
 	job.service, job.allocator, job.binding = service, allocator, binding
 	mem.dynamic_arena_init(
