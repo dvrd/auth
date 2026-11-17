@@ -30,13 +30,11 @@ public_url_ok :: proc(value: string, development, origin_only: bool) -> bool {
 	if secure do rest = value[8:]
 	else if development && strings.has_prefix(value, "http://") do rest = value[7:]
 	else do return false
-	end := len(rest)
-	for index in 0 ..< len(rest) {
-		if rest[index] == '/' || rest[index] == '?' {
-			end = index
-			break
-		}
+	end := strings.index_any(rest, "/?")
+	if end < 0 {
+		end = len(rest)
 	}
+
 	authority := rest[:end]
 	if origin_only && end != len(rest) && rest[end:] != "/" do return false
 	if authority == "" || strings.contains(authority, "@") || strings.contains(authority, "%") do return false

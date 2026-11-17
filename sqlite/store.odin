@@ -433,15 +433,6 @@ Outcome :: struct {
 	err:  db.Database_Error,
 }
 
-begin :: proc(database: ^db.SQLite_DB) -> (outcome: Outcome) {
-	err := db.begin_immediate(database)
-	if err.kind != .None do outcome = {
-		kind = .Failed,
-		err  = err,
-	}
-	return
-}
-
 commit :: proc(database: ^db.SQLite_DB) -> (outcome: Outcome) {
 	err := db.commit_transaction(database)
 	if err.kind != .None do outcome = {
@@ -467,8 +458,12 @@ begin_at :: proc(
 	now: i64,
 	outcome: Outcome,
 ) {
-	outcome = begin(database)
-	if outcome.kind != .Ok do return
+	err := db.begin_immediate(database)
+	if err.kind != .None {
+		outcome = {kind = .Failed, err = err}
+		return
+	}
+
 	now = initial_now
 	if clock.now_unix == nil do return
 	now = clock.now_unix(clock.data)

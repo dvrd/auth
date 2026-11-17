@@ -135,26 +135,39 @@ account_limit :: proc(s: ^Service, c: Call, email: string) -> bool {
 store_failure :: proc(o: Store_Outcome) -> Failure {
 	return {kind = .Store_Failed, code = "server_error", store = o}
 }
-find_authenticated :: proc(s: ^Service, c: Call, token: string) -> (Session_Record, Failure) {
+// Also returns the token hash so callers that need it do not hash the token again.
+find_authenticated :: proc(
+	s: ^Service,
+	c: Call,
+	token: string,
+) -> (
+	Session_Record,
+	string,
+	Failure,
+) {
 	if token == "" {
-		return {}, {kind = .Unauthorized, code = "unauthorized"}
+		return {}, "", {kind = .Unauthorized, code = "unauthorized"}
 	}
+
 	hash := token_hash(token, c.allocator)
 	if hash == "" {
-		return {}, {kind = .Store_Failed, code = "server_error"}
+		return {}, "", {kind = .Store_Failed, code = "server_error"}
 	}
+
 	row, found, o := s.store.ops.find_session(
 		s.store.data,
 		store_context(s, c),
 		{token_hash = hash, now = current_time(s)},
 	)
 	if o.kind != .Ok {
-		return {}, store_failure(o)
+		return {}, "", store_failure(o)
 	}
+
 	if !found {
-		return {}, {kind = .Unauthorized, code = "unauthorized"}
+		return {}, "", {kind = .Unauthorized, code = "unauthorized"}
 	}
-	return row, {}
+
+	return row, hash, {}
 }
 proof_for :: proc(
 	s: ^Service,
@@ -165,7 +178,7 @@ proof_for :: proc(
 	Account_Proof,
 	Failure,
 ) {
-	session, e := find_authenticated(s, c, token)
+	session, hash, e := find_authenticated(s, c, token)
 	if e.kind != .None {
 		return {}, e
 	}
@@ -196,7 +209,7 @@ proof_for :: proc(
 	return {
 		session_id = session.id,
 		account_id = a.id,
-		token_hash = token_hash(token, c.allocator),
+		token_hash = hash,
 		password_hash = a.password_hash,
 		reauth_until = until,
 	}, {}
@@ -285,13 +298,14 @@ restore_session :: proc(s: ^Service, c: Call, token: string) -> (Session_Record,
 	if e := admit(s, c, false); e.kind != .None {
 		return {}, e
 	}
-	return find_authenticated(s, c, token)
+	row, _, failure := find_authenticated(s, c, token)
+	return row, failure
 }
 end_session :: proc(s: ^Service, c: Call, token: string) -> Failure {
 	if e := admit(s, c, true); e.kind != .None {
 		return e
 	}
-	row, e := find_authenticated(s, c, token)
+	row, hash, e := find_authenticated(s, c, token)
 	if e.kind == .Unauthorized {
 		return {}
 	}
@@ -301,7 +315,7 @@ end_session :: proc(s: ^Service, c: Call, token: string) -> Failure {
 	o := s.store.ops.delete_session(
 		s.store.data,
 		store_context(s, c),
-		{id = row.id, now = current_time(s), token_hash = token_hash(token, c.allocator)},
+		{id = row.id, now = current_time(s), token_hash = hash},
 	)
 	if o.kind != .Ok && o.kind != .Not_Found {
 		return store_failure(o)
@@ -332,7 +346,7 @@ list_sessions :: proc(s: ^Service, c: Call, token: string) -> ([]Active_Session,
 	if e := admit(s, c, false); e.kind != .None {
 		return nil, e
 	}
-	row, e := find_authenticated(s, c, token)
+	row, _, e := find_authenticated(s, c, token)
 	if e.kind != .None {
 		return nil, e
 	}
@@ -374,7 +388,7 @@ account :: proc(s: ^Service, c: Call, token: string) -> (Account_Result, Failure
 	if e := admit(s, c, false); e.kind != .None {
 		return {}, e
 	}
-	row, e := find_authenticated(s, c, token)
+	row, _, e := find_authenticated(s, c, token)
 	if e.kind != .None {
 		return {}, e
 	}

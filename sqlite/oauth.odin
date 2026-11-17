@@ -10,12 +10,11 @@ insert_identity :: proc(
 ) -> Outcome {
 	provider_value, subject_value, bind := two_text(provider, subject)
 	if bind.kind != .Ok do return bind
-	email_value: db.SQLite_Value = cstring(nil)
-	if email != "" {
-		pointer, text_outcome := one_text(email)
-		if text_outcome.kind != .Ok do return text_outcome
-		email_value = pointer
+	email_value, _, email_outcome := optional_texts(email, "")
+	if email_outcome.kind != .Ok {
+		return email_outcome
 	}
+
 	return write_row(
 		database,
 		"INSERT INTO identities (account_id, provider, subject, email) VALUES (?, ?, ?, ?);",
@@ -343,7 +342,7 @@ complete_provider_login :: proc(
 	if stored_email != "" {
 		existing: Account_Row
 		email_found: bool
-		email_found, outcome = fetch_account_email(database, stored_email, &existing)
+		existing, email_found, outcome = find_account_by_email(database, stored_email)
 		if outcome.kind != .Ok do return
 		if email_found {
 			outcome = insert_pending(
@@ -537,13 +536,10 @@ attach_identity :: proc(
 		}
 		return
 	}
-	stored_provider := pending.provider
-	stored_subject := pending.subject
-
 	existing_account, _, identity_found, identity_outcome := find_identity(
 		database,
-		stored_provider,
-		stored_subject,
+		pending.provider,
+		pending.subject,
 	)
 	if identity_outcome.kind != .Ok {
 		outcome = identity_outcome
@@ -556,7 +552,7 @@ attach_identity :: proc(
 		return
 	}
 	if !identity_found {
-		outcome = insert_identity(database, account_id, stored_provider, stored_subject, "")
+		outcome = insert_identity(database, account_id, pending.provider, pending.subject, "")
 		if outcome.kind != .Ok {
 			if constraint_text(outcome, "identities.provider") do outcome = {
 				kind = .Conflict,
@@ -571,11 +567,11 @@ attach_identity :: proc(
 	)
 	if outcome.kind != .Ok do return
 	if open_session {
-		result.session, result.token, outcome = insert_session(database, account_id, now)
+		result.session, result.token, outcome = insert_account_session(database, account, now)
 		if outcome.kind != .Ok do return
 		result.created_session = true
 	}
-	result.provider = stored_provider
+	result.provider = pending.provider
 	result.user_id = account.user_id
 	result.email = account.email
 	outcome = commit(database)

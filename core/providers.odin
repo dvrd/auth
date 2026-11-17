@@ -166,13 +166,12 @@ google_identity :: proc(
 	if !parsed do return
 	identity.subject, ok = json_string(object["sub"])
 	if !ok do return
-	identity.email, _ = json_string(object["email"])
-	identity.verified, _ = json_bool(object["email_verified"])
-	if !identity.verified do identity.email = ""
-	email, normalized := normalize_email(identity.email, allocator)
-	if normalized do identity.email = email
-	else do identity.email = ""
-	if identity.email == "" do identity.verified = false
+	email, _ := json_string(object["email"])
+	verified, _ := json_bool(object["email_verified"])
+	if verified {
+		identity.email, identity.verified = normalize_email(email, allocator)
+	}
+
 	return
 }
 
@@ -466,7 +465,8 @@ begin_authorization :: proc(
 	if cfg.public_origin == "" || cfg.client_id == "" {
 		return {}, {kind = .Missing_Dependency, code = "server_error"}
 	}
-	if redirect_allowed(cfg, i.redirect_uri) {
+	redirect_ok := redirect_allowed(cfg, i.redirect_uri)
+	if redirect_ok {
 		r.redirect_uri = i.redirect_uri
 		r.state = i.state
 	}
@@ -481,7 +481,7 @@ begin_authorization :: proc(
 	   !ready ||
 	   i.client_id != cfg.client_id ||
 	   i.code_challenge_method != "S256" ||
-	   !redirect_allowed(cfg, i.redirect_uri) ||
+	   !redirect_ok ||
 	   !state_ok_value(i.state) ||
 	   !challenge_ok_value(i.code_challenge) {
 		return r, {kind = .Invalid_Input, code = "invalid_request"}

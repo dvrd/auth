@@ -128,9 +128,8 @@ create_password_account :: proc(
 	committed := false
 	defer if !committed do rollback(database)
 
-	existing: Account_Row
 	found: bool
-	found, outcome = fetch_account_email(database, email, &existing)
+	_, found, outcome = find_account_by_email(database, email)
 	if outcome.kind != .Ok do return
 	if found {
 		outcome = {
@@ -164,7 +163,19 @@ find_account_by_email :: proc(
 	found: bool,
 	outcome: Outcome,
 ) {
-	found, outcome = fetch_account_email(database, email, &account)
+	value, bind := one_text(email)
+	if bind.kind != .Ok {
+		outcome = bind
+		return
+	}
+
+	found, outcome = fetch(
+		database,
+		"SELECT id, user_id, email, password_hash, COALESCE(email_verified_at,0) FROM accounts WHERE email = ?;",
+		{value},
+		&account,
+		decode_account,
+	)
 	return
 }
 
@@ -229,28 +240,6 @@ insert_account :: proc(
 	return
 }
 
-fetch_account_email :: proc(
-	database: ^db.SQLite_DB,
-	email: string,
-	account: ^Account_Row,
-) -> (
-	found: bool,
-	outcome: Outcome,
-) {
-	value, bind := one_text(email)
-	if bind.kind != .Ok {
-		outcome = bind
-		return
-	}
-	return fetch(
-		database,
-		"SELECT id, user_id, email, password_hash, COALESCE(email_verified_at,0) FROM accounts WHERE email = ?;",
-		{value},
-		account,
-		decode_account,
-	)
-}
-
 decode_account :: proc(statement: ^db.SQLite_Statement, row: ^Account_Row) -> db.Database_Error {
 	id, err := db.column_int(statement, 0)
 	if err.kind != .None do return err
@@ -285,25 +274,30 @@ account_providers :: proc(
 	result: [Provider]bool,
 	outcome: Outcome,
 ) {
-	for p in Provider {
-		name, bind := one_text(provider_name(p))
-		if bind.kind != .Ok {
-			return {}, bind
-		}
-		count: i64
-		_, read := fetch(
-			database,
-			"SELECT COUNT(*) FROM identities WHERE account_id=? AND provider=?;",
-			{id, name},
-			&count,
-			decode_count,
-		)
-		if read.kind != .Ok {
-			return {}, read
-		}
-		result[p] = count > 0
+	names, error := db.query_many(
+		database,
+		"SELECT DISTINCT provider FROM identities WHERE account_id=?;",
+		{id},
+		decode_provider_name,
+	)
+	if error.kind != .None {
+		return {}, {kind = .Failed, err = error}
 	}
+
+	for name in names {
+		provider, known := core.provider_from_name(name)
+		if known {
+			result[provider] = true
+		}
+	}
+
 	return result, {}
+}
+
+decode_provider_name :: proc(statement: ^db.SQLite_Statement, name: ^string) -> db.Database_Error {
+	text, error := db.column_text(statement, 0, context.temp_allocator)
+	name^ = text
+	return error
 }
 list_sessions :: proc(
 	database: ^db.SQLite_DB,

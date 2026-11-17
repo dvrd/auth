@@ -127,6 +127,32 @@ allocation_failure :: proc(request: ^server.Request) -> server.Response {
 }
 
 @(private)
+clone_headers :: proc(
+	source: []server.Header,
+	allocator: mem.Allocator,
+) -> (
+	[]server.Header,
+	bool,
+) {
+	headers, error := make([]server.Header, len(source), allocator)
+	if error != nil {
+		return nil, false
+	}
+
+	for field, i in source {
+		name, name_error := strings.clone(field.name, allocator)
+		value, value_error := strings.clone(field.value, allocator)
+		if name_error != nil || value_error != nil {
+			return nil, false
+		}
+
+		headers[i] = {name, value}
+	}
+
+	return headers, true
+}
+
+@(private)
 snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	allocator := mem.dynamic_arena_allocator(&job.arena)
 	job.request.allocator = allocator
@@ -134,15 +160,16 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	path, e2 := strings.clone(request.path, allocator)
 	query, e3 := strings.clone(request.query, allocator)
 	body, e4 := make([]u8, len(request.body), allocator)
-	headers, e5 := make([]server.Header, len(request.headers), allocator)
-	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil do return false
-	copy(body, request.body)
-	for field, i in request.headers {
-		name, n := strings.clone(field.name, allocator)
-		value, v := strings.clone(field.value, allocator)
-		if n != nil || v != nil do return false
-		headers[i] = {name, value}
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
+		return false
 	}
+
+	headers, headers_ok := clone_headers(request.headers, allocator)
+	if !headers_ok {
+		return false
+	}
+
+	copy(body, request.body)
 	job.request.method, job.request.path, job.request.query = method, path, query
 	job.request.headers, job.request.body = headers, body
 	job.request.has_content_length = request.has_content_length || request.chunked
@@ -169,16 +196,17 @@ run :: proc(data: rawptr, ctx: pool.Work_Context) -> bool {
 @(private)
 build :: proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool) {
 	job := cast(^Job)data
-	body, be := make([]u8, len(job.response.body), allocator)
-	headers, he := make([]server.Header, len(job.response.headers), allocator)
-	if be != nil || he != nil do return {}, false
-	copy(body, job.response.body)
-	for field, i in job.response.headers {
-		name, n := strings.clone(field.name, allocator)
-		value, v := strings.clone(field.value, allocator)
-		if n != nil || v != nil do return {}, false
-		headers[i] = {name, value}
+	body, error := make([]u8, len(job.response.body), allocator)
+	if error != nil {
+		return {}, false
 	}
+
+	headers, headers_ok := clone_headers(job.response.headers, allocator)
+	if !headers_ok {
+		return {}, false
+	}
+
+	copy(body, job.response.body)
 	return {status = job.response.status, headers = headers, body = body}, true
 }
 

@@ -74,17 +74,23 @@ create_session :: proc(
 	if outcome.kind != .Ok do return
 	committed := false
 	defer if !committed do rollback(database)
-	if password_snapshot != "" {
-		account, found, read := find_account_by_id(database, account_id)
-		if read.kind != .Ok || !found || !bytes_equal(account.password_hash, password_snapshot) {
-			outcome = read
-			if read.kind == .Ok do outcome = {
-				kind = .Not_Found,
-			}
-			return
-		}
+	account, found, read := find_account_by_id(database, account_id)
+	if read.kind != .Ok {
+		outcome = read
+		return
 	}
-	session, token, outcome = insert_session(database, account_id, now)
+
+	if !found {
+		outcome = {kind = .Not_Found}
+		return
+	}
+
+	if password_snapshot != "" && !bytes_equal(account.password_hash, password_snapshot) {
+		outcome = {kind = .Not_Found}
+		return
+	}
+
+	session, token, outcome = insert_account_session(database, account, now)
 	if outcome.kind != .Ok do return
 	outcome = commit(database)
 	committed = true
@@ -169,13 +175,28 @@ insert_session :: proc(
 	account: Account_Row
 	found: bool
 	account, found, outcome = find_account_by_id(database, account_id)
-	if outcome.kind != .Ok do return
-	if !found {
-		outcome = {
-			kind = .Not_Found,
-		}
+	if outcome.kind != .Ok {
 		return
 	}
+
+	if !found {
+		outcome = {kind = .Not_Found}
+		return
+	}
+
+	return insert_account_session(database, account, now)
+}
+
+// The caller read account inside the open write transaction.
+insert_account_session :: proc(
+	database: ^db.SQLite_DB,
+	account: Account_Row,
+	now: i64,
+) -> (
+	session: Session_Record,
+	token: string,
+	outcome: Outcome,
+) {
 	raw, generated := random_token()
 	if !generated {
 		outcome = {
@@ -202,7 +223,7 @@ insert_session :: proc(
 	outcome = write_row(
 		database,
 		"INSERT INTO sessions (account_id, token_hash, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?);",
-		{account_id, hash_value, session.expires_at, now, now},
+		{account.id, hash_value, session.expires_at, now, now},
 	)
 	if outcome.kind != .Ok do return
 	session.id = db.last_insert_rowid(database)

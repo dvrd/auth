@@ -14,7 +14,6 @@ Session_Record :: core.Session_Record
 Account_Input :: core.Account_Input
 Session_Input :: core.Session_Input
 Link_Input :: core.Link_Input
-Account_View :: core.Account_View
 Session_View :: core.Session_View
 Token_View :: core.Token_View
 Link_View :: core.Link_View
@@ -298,6 +297,10 @@ input_failure :: proc(r: ^Request, status: http.HTTP_Status) -> Response {
 	return {status = status}
 }
 
+invalid_oauth_request :: proc(r: ^Request) -> Response {
+	return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+}
+
 Request :: struct {
 	allocator:           mem.Allocator,
 	method, path, query: string,
@@ -413,19 +416,6 @@ header_value :: proc(r: ^Request, name: string) -> string {
 	}
 	return ""
 }
-make_response :: proc(
-	r: ^Request,
-	status: http.HTTP_Status,
-	headers: []http.Header,
-	body: []u8,
-) -> Response {
-	owned, e := make([]http.Header, len(headers), r.allocator)
-	if e != nil {
-		return {status = .Internal_Server_Error}
-	}
-	copy(owned, headers)
-	return {status = status, headers = owned, body = body}
-}
 read_json :: proc(r: ^Request, input: ^$T) -> http.HTTP_Status {
 	if !strings.equal_fold(media_type(r), "application/json") {
 		return .Unsupported_Media_Type
@@ -510,11 +500,11 @@ failure_response :: proc(r: ^Request, e: core.Failure) -> Response {
 authorize :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	params, count, ok := parse_params(r.query, r.allocator)
 	if !ok {
-		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+		return invalid_oauth_request(r)
 	}
 	for p in params[:count] {
 		if !core.authorize_key(p.key) {
-			return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+			return invalid_oauth_request(r)
 		}
 	}
 	i: core.Authorize_Input
@@ -551,13 +541,13 @@ callback :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	text := r.query
 	if r.method == "POST" {
 		if !r.has_content_length || !form_content(r) {
-			return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+			return invalid_oauth_request(r)
 		}
 		text = string(r.body)
 	}
 	params, count, ok := parse_params(text, r.allocator)
 	if !ok {
-		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+		return invalid_oauth_request(r)
 	}
 	i := core.Callback_Input {
 		provider = r.route.value,
@@ -609,11 +599,11 @@ callback :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 }
 authorization_token :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	if !r.has_content_length || !form_content(r) {
-		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+		return invalid_oauth_request(r)
 	}
 	params, count, ok := parse_params(string(r.body), r.allocator)
 	if !ok {
-		return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
+		return invalid_oauth_request(r)
 	}
 	i: core.Authorization_Input
 	i.grant_type, _ = param(params[:count], "grant_type")
@@ -856,7 +846,13 @@ respond :: proc(
 	}
 	payload: []u8
 	if body != "" do payload = transmute([]u8)body
-	return make_response(request, status, headers[:count], payload)
+	owned, error := make([]http.Header, count, request.allocator)
+	if error != nil {
+		return {status = .Internal_Server_Error}
+	}
+
+	copy(owned, headers[:count])
+	return {status = status, headers = owned, body = payload}
 }
 
 session_view :: proc(session: Session_Record) -> Session_View {
@@ -884,7 +880,6 @@ session_cookie :: proc(request: ^Request, config: ^Config, token: string, clear:
 }
 
 // SameSite=None lets Apple post the callback from appleid.apple.com. Secure is required with it.
-
 oauth_cookie :: proc(request: ^Request, token, path: string) -> string {
 	return fmt.aprintf(
 		"oauth_state=%s; HttpOnly; Secure; SameSite=None; Path=%s; Max-Age=%d",
