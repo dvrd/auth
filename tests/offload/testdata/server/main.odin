@@ -108,7 +108,8 @@ serve :: proc(state: ^State) {
 main :: proc() {
 	database: ^db.SQLite_DB
 	assert(db.open(&database, ":memory:").kind == .None)
-	defer db.close(database); assert(sqlite.init_schema(database).kind == .None)
+	defer db.close(database)
+	assert(sqlite.init_schema(database).kind == .None)
 	config := auth.Config {
 		development   = true,
 		public_origin = "http://localhost:8080",
@@ -130,6 +131,8 @@ main :: proc() {
 	assert(created == .None)
 	state.resources = application
 	configure(&state, &service, &config)
+	// Every worker is joined before main returns: nothing reads this frame afterwards.
+	defer fixture = nil
 	assert(pool.init(&state.password, {workers = 2, capacity = 4}) == .None)
 	assert(pool.init(&state.database, {workers = 1, capacity = 8}) == .None)
 	assert(pool.init(&state.provider, {workers = 1, capacity = 2}) == .None)
