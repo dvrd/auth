@@ -19,7 +19,7 @@ apple_test_http :: proc(data: rawptr, input: HTTP_Request, _: mem.Allocator) -> 
 		state.now = 1_700_000_005
 	}
 
-	return 200, transmute([]u8)string(#load("testdata/apple_jwks.json")), true
+	return 200, transmute([]u8)string(#load("../../tests/core/testdata/apple_jwks.json")), true
 }
 @(test)
 apple_signed_token_expiring_during_jwks_fetch_is_rejected :: proc(t: ^testing.T) {
@@ -43,7 +43,7 @@ apple_signed_token_expiring_during_jwks_fetch_is_rejected :: proc(t: ^testing.T)
 		identity, ok := apple_identity(
 			&service,
 			{allocator = mem.dynamic_arena_allocator(&arena)},
-			transmute([]u8)string(#load("testdata/apple_token.json")),
+			transmute([]u8)string(#load("../../tests/core/testdata/apple_token.json")),
 			token_hash("fixture-cookie", mem.dynamic_arena_allocator(&arena)),
 		)
 		testing.expect_value(t, ok, !delayed)

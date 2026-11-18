@@ -1,5 +1,5 @@
 package auth_conformance
-import auth "../core"
+import auth "shared:auth/core"
 import "core:testing"
 
 // Run against a fresh empty store. Scope/clock/allocator and all returned rows

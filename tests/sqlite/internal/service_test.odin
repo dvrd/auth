@@ -1,5 +1,5 @@
 package auth_sqlite
-import conformance "../conformance"
+import conformance "../../tests/conformance"
 import auth "../core"
 import "base:intrinsics"
 import "core:mem"

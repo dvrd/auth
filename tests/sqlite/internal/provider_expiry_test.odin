@@ -19,11 +19,11 @@ provider_delay_http :: proc(data: rawptr, input: auth.HTTP_Request, _: mem.Alloc
 		if input.url == auth.APPLE_KEYS_URL {
 			if p.delayed {
 				p.now = 1_700_000_005
-			}; return 200, transmute([]u8)string(#load("../core/testdata/apple_jwks.json")), true
+			}; return 200, transmute([]u8)string(#load("../../tests/core/testdata/apple_jwks.json")), true
 		}
 
 		assert(input.url == auth.PROVIDERS[.Apple].token_url)
-		return 200, transmute([]u8)string(#load("../core/testdata/apple_token.json")), true
+		return 200, transmute([]u8)string(#load("../../tests/core/testdata/apple_token.json")), true
 	}
 
 	if input.url == auth.PROVIDERS[.Google].token_url {

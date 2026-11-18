@@ -1,6 +1,6 @@
 package tests
 
-import auth ".."
+import auth "shared:auth"
 import sqlite "shared:auth/sqlite"
 import core "shared:auth/core"
 import "core:strings"

@@ -18,7 +18,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 mkdir "$work/core"
 files=()
-for source in "$root"/core/*.odin; do
+for source in "$root"/src/core/*.odin; do
     [[ $source != *_test.odin ]] || continue
     if grep '^import ' "$source" | grep -Ev '^import[[:space:]]+([[:alnum:]_]+[[:space:]]+)?"(core|base):[^"]+"[[:space:]]*$'; then
         printf 'Unexpected dependency in %s\n' "$source" >&2; exit 1
