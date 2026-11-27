@@ -62,14 +62,17 @@ def request(port, fields, method='POST'):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--odin', required=True)
-    parser.add_argument('--sanitize', choices=['address'])
+    parser.add_argument('--shared')
+    parser.add_argument('--sanitize', choices=['address', 'thread', 'none'])
     args = parser.parse_args()
     groups = []
     source = Path(__file__).resolve().parent/'testdata/server'
     with tempfile.TemporaryDirectory(prefix='auth-proxy-') as work:
         binary = Path(work)/'server'
         command = [args.odin, 'build', str(source), '-warnings-as-errors', '-out:'+str(binary)]
-        if args.sanitize:
+        if args.shared:
+            command.append('-collection:shared='+args.shared)
+        if args.sanitize and args.sanitize != 'none':
             command.append('-sanitize:'+args.sanitize)
         subprocess.run(command, check=True, timeout=60)
         for mode in ['', 'untrusted']:

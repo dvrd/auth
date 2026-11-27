@@ -2,7 +2,7 @@
 """Independent Python TLS1.3 peer; synthetic local CA/key only."""
 import argparse,http.server,json,ssl,subprocess,tempfile,threading
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('--odin',required=True);p.add_argument('--report',required=True,type=Path);p.add_argument('--shared');p.add_argument('--sanitize',choices=['address','thread'],default='address');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--odin',required=True);p.add_argument('--report',required=True,type=Path);p.add_argument('--shared');p.add_argument('--sanitize',choices=['address','thread','none'],default='address');a=p.parse_args()
 class Handler(http.server.BaseHTTPRequestHandler):
  protocol_version='HTTP/1.1'
  requests=0
@@ -17,7 +17,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 with tempfile.TemporaryDirectory(prefix='auth-native-tls-',dir=a.report.parent) as temporary:
  d=Path(temporary);key=d/'test-only.key';cert=d/'test-only.crt';binary=d/'client'
  subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),'-out',str(cert),'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-days','1'],capture_output=True,check=True)
- command=[a.odin,'build',str(Path(__file__).resolve().parent/'testdata/client'),'-sanitize:'+a.sanitize,'-warnings-as-errors','-thread-count:1','-out:'+str(binary)]
+ command=[a.odin,'build',str(Path(__file__).resolve().parent/'testdata/client'),*([] if a.sanitize=='none' else ['-sanitize:'+a.sanitize]),'-warnings-as-errors','-thread-count:1','-out:'+str(binary)]
  if a.shared:command.append('-collection:shared='+a.shared)
  subprocess.run(command,check=True)
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler);server.daemon_threads=True

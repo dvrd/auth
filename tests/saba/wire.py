@@ -2,11 +2,13 @@
 """Local Saba-core/auth/SQLite fixture. Owns all server processes and sockets."""
 import argparse,http.client,json,os,queue,subprocess,tempfile,threading
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('--odin',required=True);p.add_argument('--report',required=True,type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--odin',required=True);p.add_argument('--report',required=True,type=Path);p.add_argument('--shared');p.add_argument('--sanitize',choices=['address','thread','none'],default='address');a=p.parse_args()
 source=Path(__file__).resolve().parent/'testdata/server';groups=[]
 with tempfile.TemporaryDirectory(prefix='auth-wire-',dir=a.report.parent) as temporary:
  binary=Path(temporary)/'server'
- subprocess.run([a.odin,'build',str(source),'-sanitize:address','-warnings-as-errors','-out:'+str(binary)],check=True)
+ command=[a.odin,'build',str(source),*([] if a.sanitize=='none' else ['-sanitize:'+a.sanitize]),'-warnings-as-errors','-out:'+str(binary)]
+ if a.shared:command.append('-collection:shared='+a.shared)
+ subprocess.run(command,check=True)
  proc=subprocess.Popen([str(binary)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
  try:
   pending=queue.Queue();lines=[]

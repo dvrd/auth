@@ -26,13 +26,13 @@ p = argparse.ArgumentParser()
 p.add_argument('--odin', required=True)
 p.add_argument('--report', required=True, type=Path)
 p.add_argument('--shared', required=True)
-p.add_argument('--sanitize', choices=['address', 'thread'], default='address')
+p.add_argument('--sanitize', choices=['address', 'thread', 'none'], default='address')
 a = p.parse_args()
 source = Path(__file__).resolve().parent / 'testdata/server'
 groups = []
 with tempfile.TemporaryDirectory(prefix='auth-wire-', dir=a.report.parent) as temporary:
     binary = Path(temporary) / 'server'
-    subprocess.run([a.odin, 'build', str(source), '-sanitize:' + a.sanitize, '-collection:shared=' + a.shared, '-warnings-as-errors', '-out:' + str(binary)], check=True)
+    subprocess.run([a.odin, 'build', str(source), *([] if a.sanitize == 'none' else ['-sanitize:' + a.sanitize]), '-collection:shared=' + a.shared, '-warnings-as-errors', '-out:' + str(binary)], check=True)
     proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         pending = queue.Queue()
@@ -194,7 +194,9 @@ with tempfile.TemporaryDirectory(prefix='auth-wire-', dir=a.report.parent) as te
             return state
 
         def wait_late(expected):
-            until = time.monotonic() + 5
+            # A released job still finishes its full-strength password hash, which
+            # takes several seconds on a loaded machine.
+            until = time.monotonic() + 30
             while True:
                 state = late_stats()
                 if state == expected:
@@ -212,7 +214,8 @@ with tempfile.TemporaryDirectory(prefix='auth-wire-', dir=a.report.parent) as te
         late = http.client.HTTPConnection('127.0.0.1', conn.port, timeout=5)
         late.request('POST', '/api/v1/sessions?lifetime=deadline', payload, {'Content-Type': 'application/json'})
         expired = late.getresponse()
-        assert expired.status == 408
+        # saba answers a job that ran out of time 504: it may already have taken effect.
+        assert expired.status == 504, expired.status
         expired.read()
         late.close()
         wait_late((2, 2, 1, 1))

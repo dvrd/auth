@@ -156,20 +156,23 @@ while [[ -n "$pending" ]]; do
 done
 printf 'Library %s from %s/src; dependencies from %s:%s\n' "$library" "$root" "$dependency_source" "${seen# $library}"
 
-# Private tests: tests/internal into src/, tests/<package>/internal into src/<package>/.
-while IFS= read -r directory; do
-    package=${directory#"$repository"/tests}
+# Private tests: tests/internal runs inside src/, tests/<package>/internal inside
+# src/<package>/. They are copied in only while their own suite runs, so a suite
+# that imports shared:auth/<package> never compiles another suite's tests.
+private_target() {
+    local package=${1#tests}
     package=${package%internal}
     package=${package#/}
     package=${package%/}
-    target=$repository/src${package:+/$package}
+    local target=$repository/src${package:+/$package}
     # A package outside src/ (tools/<name>: not part of the library API) is staged in place.
     [[ -d "$target" || -z "$package" || ! -d "$repository/$package" ]] || target=$repository/$package
-    [[ -d "$target" ]] || { printf 'Private tests %s have no package %s\n' "${directory#"$repository"/}" "src/$package" >&2; exit 2; }
-    for file in "$directory"/*.odin; do
-        [[ ! -f "$file" ]] || cp "$file" "$target/"
-    done
-done < <(find "$repository/tests" -type d \( -path "$repository/tests/internal" -o -path "$repository/tests/*/internal" \) | sort)
+    [[ -d "$target" ]] || { printf 'Private tests %s have no package %s\n' "$1" "src/$package" >&2; return 2; }
+    printf '%s\n' "$target"
+}
+while IFS=$'\t' read -r relative private; do
+    [[ "$private" == false ]] || private_target "$relative" > /dev/null || exit 2
+done < "$work/suites"
 
 # Harnesses that invoke $ODIN see the staged collection.
 for collection in base core vendor; do
@@ -204,13 +207,15 @@ set -m
 cd "$repository"
 while IFS=$'\t' read -r relative private; do
     target=$repository/$relative
+    copied=()
     if [[ "$private" == true ]]; then
-        package=${relative#tests}
-        package=${package%internal}
-        package=${package#/}
-        package=${package%/}
-        target=$repository/src${package:+/$package}
-        [[ -d "$target" || -z "$package" || ! -d "$repository/$package" ]] || target=$repository/$package
+        target=$(private_target "$relative")
+        for file in "$repository/$relative"/*.odin; do
+            [[ -f "$file" ]] || continue
+            [[ ! -e "$target/${file##*/}" ]] || { printf 'Private test %s would replace %s\n' "$relative/${file##*/}" "${target#"$repository"/}/${file##*/}" >&2; exit 2; }
+            cp "$file" "$target/"
+            copied+=("$target/${file##*/}")
+        done
     fi
     printf 'Testing %s\n' "$relative"
     "$compiler" test "$target" "${flags[@]}" </dev/null & child=$!
@@ -221,5 +226,6 @@ while IFS=$'\t' read -r relative private; do
     kill -TERM -- "-$timer" 2>/dev/null || :
     wait "$timer" 2>/dev/null || :
     timer=''
+    ((${#copied[@]} == 0)) || rm -f -- "${copied[@]}"
     [[ "$status" == 0 ]] || exit "$status"
 done < "$work/suites"
