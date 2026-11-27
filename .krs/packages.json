@@ -3,31 +3,24 @@
   "packages": [
     {
       "name": "async",
-      "source": "local",
-      "tag": "v0.1.0",
-      "commit": "b92c05f45e552f07923abfb265360001e82d5471",
-      "hash": "22a007346c3fb4646c0f200ff5560dc85e534d236c2cbd93b2e74a7757edb5f8"
+      "source": "https://github.com/dvrd/async.git",
+      "tag": "v0.4.0",
+      "commit": "5052c582ac9d03f2e92fd96a50868f15a24cc447",
+      "hash": "58932e02587d7592ad453163b3966df726fec074f78f05b1a496afb852ddac70"
     },
     {
       "name": "aws",
       "source": "local",
-      "tag": "v0.1.0",
-      "commit": "36aee15d32c8f4319bb3a75f8be24d27dbb54a8c",
-      "hash": "e3ec355fdd31df1e8006012144aa333877392102b93f217d6b6af734efe4bfbf"
-    },
-    {
-      "name": "http",
-      "source": "local",
-      "tag": "v0.1.0",
-      "commit": "5899d6e2839cadd7d21943554dd22ecbe1932087",
-      "hash": "ec1318e05a853822eb30bb9350d14e5097ccf55783bb5872510f28489f8eedf3"
+      "tag": "v0.3.0",
+      "commit": "e4b0895df168ae0f4ad353f67adde0d9f0d882a7",
+      "hash": "39943fcd4d19bc6d57f7bb81accb3791f5b9f808922369acf36878faa46edec9"
     },
     {
       "name": "kakunou",
       "source": "local",
-      "tag": "v0.2.0",
-      "commit": "afda0c3e59f497357447a4dbda04dbdfb4311c2b",
-      "hash": "30c0e6b8f7e566acab6b5fdff1776748a915e70e8a4d33c4e128655112fcaf4f"
+      "tag": "v0.2.8",
+      "commit": "dc698e2b4dbd39fd861c445e674bc44105c46982",
+      "hash": "62a7a1fc3c01845f705dd6fc443b6e0b04f6ad058472b800d5ad63bb3a6652b0"
     },
     {
       "name": "saba",
@@ -38,17 +31,10 @@
     },
     {
       "name": "surf",
-      "source": "local",
-      "tag": "v0.1.0",
-      "commit": "6d5c512ecbc33351e701bd79ed2fcc5670c0cc22",
-      "hash": "78077290d47ebb1d37d0e312a3c2205c8f360b9de33a27d4a5ef3d96a502d146"
-    },
-    {
-      "name": "websocket",
-      "source": "local",
-      "tag": "v0.1.0",
-      "commit": "4953c3a5fa99c57bbf66815e0fe96be3d8ff1e4f",
-      "hash": "0bd62223a0439926636f2fd314a96a46fb48cc2b79e128ec78b82481cded598f"
+      "source": "https://github.com/dvrd/surf.git",
+      "tag": "v0.4.0",
+      "commit": "5d68fc06dcfd6a3428641923905ebd57f1004a9e",
+      "hash": "75ac718bbc557d7018bdce3ac77378c402f21175e1c72bddce59d129263b2477"
     }
   ]
 }

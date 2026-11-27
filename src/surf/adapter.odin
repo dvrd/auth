@@ -1,11 +1,9 @@
 package auth_surf
 import core "../core"
 import "core:mem"
-import charged "core:mem/budget"
 import "core:strings"
-import budget "core:sync/budget"
-import http "shared:http"
-import surf "shared:surf"
+import "shared:async"
+import "shared:surf"
 
 Adapter :: struct {
 	config: surf.Config,
@@ -21,7 +19,7 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 		return 0, nil, false
 	}
 
-	method := http.Method.GET
+	method := surf.Method.GET
 
 	if input.method == "POST" {
 		method = .POST
@@ -29,10 +27,10 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 		return 0, nil, false
 	}
 
-	headers: [3]http.Header
+	headers: [3]surf.Header
 	n := 0
 
-	for field in ([]http.Header {
+	for field in ([]surf.Header {
 			{"Content-Type", input.content_type},
 			{"Accept", input.accept},
 			{"Authorization", input.authorization},
@@ -46,7 +44,7 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 	config := (cast(^Adapter)data).config
 
 	if scope, covered := covered_scope(allocator); covered {
-		if budget.same_scope(config.scope, config.scope) && !budget.covers(scope, config.scope) {
+		if async.budget_same_scope(config.scope, config.scope) && !async.budget_covers(scope, config.scope) {
 			return 0, nil, false
 		}
 
@@ -83,8 +81,8 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 // a host ownership contract, not raw-pointer inference: the arena and its Binding
 // remain live throughout the synchronous port call, and hosts must not externally
 // rebind its private backing allocations. A Scope reference does not own the arena.
-covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
-	if scope, managed := charged.allocator_scope(allocator); managed {
+covered_scope :: proc(allocator: mem.Allocator) -> (async.Budget_Scope, bool) {
+	if scope, managed := async.budget_allocator_scope(allocator); managed {
 		return scope, true
 	}
 
@@ -93,7 +91,7 @@ covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
 	}
 
 	arena := cast(^mem.Dynamic_Arena)allocator.data
-	scope, managed := charged.allocator_scope(arena.block_allocator)
+	scope, managed := async.budget_allocator_scope(arena.block_allocator)
 	if !managed {
 		return {}, false
 	}
@@ -104,8 +102,8 @@ covered_scope :: proc(allocator: mem.Allocator) -> (budget.Scope, bool) {
 	}
 
 	for source in arrays {
-		other, tracked := charged.allocator_scope(source)
-		if !tracked || !budget.same_scope(scope, other) {
+		other, tracked := async.budget_allocator_scope(source)
+		if !tracked || !async.budget_same_scope(scope, other) {
 			return {}, false
 		}
 	}

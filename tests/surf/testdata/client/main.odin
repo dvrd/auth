@@ -1,24 +1,23 @@
 package main
 import rt "base:runtime"
-import "core:crypto/tls"
 import "core:fmt"
 import "core:mem"
-import charged "core:mem/budget"
 import "core:os"
 import "core:strings"
-import budget "core:sync/budget"
 import "core:time"
+import "shared:surf"
+import "shared:async/budget"
 import auth "shared:auth/core"
 import host "shared:auth/surf"
 main :: proc() {
 	assert(len(os.args) == 4)
 	url, ca, mode := os.args[1], os.args[2], os.args[3]
-	roots := new(tls.Root_Pool)
+	roots := new(surf.Trust_Roots)
 	defer free(roots)
-	defer tls.root_pool_destroy(roots)
-	assert(tls.root_pool_load_file(roots, ca).kind == .None)
+	defer surf.trust_roots_destroy(roots)
+	assert(surf.trust_roots_load_file(roots, ca) == .None)
 	adapter := host.Adapter {
-		config = {timeout = 2 * time.Second, max_redirects = 5, tls = {root_cas = roots.roots[:roots.count]}},
+		config = {timeout = 2 * time.Second, max_redirects = 5, tls = {roots = roots}},
 	}
 
 	if strings.has_prefix(mode, "managed") {
@@ -63,16 +62,19 @@ managed_case :: proc(adapter: ^host.Adapter, url, mode: string) {
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, rt.heap_allocator(), rt.heap_allocator())
 	backing := mem.tracking_allocator(&tracker)
-	limit: u64 = 8 * mem.Megabyte
+	// Surf reserves one stream before it dials and charges only the Response the
+	// caller keeps; its transport memory is outside the scope. A scope with no
+	// stream left is therefore the budget that refuses before the wire.
+	streams: u64 = 1
 	if mode == "managed-denied" {
-		limit = 32 * mem.Kilobyte
+		streams = 0
 	}
-	scope, error := budget.create_root({bytes = limit, streams = 1}, backing)
+	scope, error := budget.create_root({bytes = 8 * mem.Megabyte, streams = streams}, backing)
 	assert(error == .None)
-	binding, bound := charged.create(scope, {backing = backing, metadata_allocator = backing})
+	binding, bound := budget.create(scope, {backing = backing, metadata_allocator = backing})
 	assert(bound.kind == .None)
 	arena: mem.Dynamic_Arena
-	allocator := charged.allocator(binding)
+	allocator := budget.allocator(binding)
 	mem.dynamic_arena_init(
 		&arena,
 		block_allocator = allocator,
@@ -90,14 +92,15 @@ managed_case :: proc(adapter: ^host.Adapter, url, mode: string) {
 		assert(!ok && status == 0 && len(body) == 0 && view.rejected > 0)
 	} else {
 		assert(ok && status == 200 && string(body) == "owned-response")
-		assert(view.peak.bytes >= mem.Megabyte && view.used.bytes > 0)
+		assert(view.peak.streams == 1 && view.rejected == 0)
+		assert(view.used.bytes > 0 && view.used.bytes < mem.Megabyte)
 	}
 
 	mem.dynamic_arena_destroy(&arena)
 	view, snapshot_error = budget.snapshot(scope)
 	assert(snapshot_error == .None)
 	assert(view.used == (budget.Usage{}))
-	charged.release(&binding)
+	budget.binding_release(&binding)
 	budget.release_scope(&scope)
 	assert(tracker.current_memory_allocated == 0 && len(tracker.bad_free_array) == 0)
 	mem.tracking_allocator_destroy(&tracker)

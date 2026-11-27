@@ -2,8 +2,6 @@ package auth
 
 import "base:runtime"
 import core "core"
-import tls_api "core:crypto/tls"
-import "core:crypto/x509"
 import "core:fmt"
 import "core:log"
 import "core:mem"
@@ -13,10 +11,9 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import mapping "http"
-import http "shared:http"
 import db "shared:kakunou"
 import server "shared:saba"
-import surf "shared:surf"
+import "shared:surf"
 import sqlite "sqlite"
 
 HTTPS_BODY_LIMIT :: 64 * 1024
@@ -74,27 +71,24 @@ https_exchange :: proc(
 		return
 	}
 
-	platform: [1]^x509.Certificate
-	roots := platform[:0]
-	pool: ^tls_api.Root_Pool
+	pool: ^surf.Trust_Roots
 	defer if pool != nil {
-		tls_api.root_pool_destroy(pool)
+		surf.trust_roots_destroy(pool)
 		free(pool)
 	}
 	if options.ca_file != "" {
-		allocated, pool_error := new(tls_api.Root_Pool)
+		allocated, pool_error := new(surf.Trust_Roots)
 		if pool_error != nil || allocated == nil {
 			return
 		}
 		pool = allocated
-		if tls_api.root_pool_load_file(pool, options.ca_file).kind != .None {
+		if surf.trust_roots_load_file(pool, options.ca_file) != .None {
 			return
 		}
-		roots = pool.roots[:pool.count]
 	}
-	headers: [3]http.Header
+	headers: [3]surf.Header
 	count := 0
-	for field in ([]http.Header {
+	for field in ([]surf.Header {
 			{"Content-Type", content_type},
 			{"Accept", accept},
 			{"Authorization", authorization},
@@ -110,7 +104,7 @@ https_exchange :: proc(
 	call, error := surf.execute(
 		{method = .POST if method == "POST" else .GET, url = url, headers = headers[:count], body = payload},
 		{
-			tls = {root_cas = roots},
+			tls = {roots = pool},
 			max_body_size = HTTPS_BODY_LIMIT,
 			max_redirects = 0,
 			timeout = time.Duration(options.timeout_ms) * time.Millisecond,
