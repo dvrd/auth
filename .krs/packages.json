@@ -4,16 +4,16 @@
     {
       "name": "async",
       "source": "https://github.com/dvrd/async.git",
-      "tag": "v0.6.0",
-      "commit": "a6b7129bd211647bf54637accfea6d0516a7f9f6",
-      "hash": "05282ba53dcbd74baddd812504765f31ae6564082805595a73caec509f565995"
+      "tag": "v0.7.0",
+      "commit": "175151e23451d1cbf1063bb8e532805a63cdac39",
+      "hash": "e042c0522663b7e68fa9b9ddd26605c75b08991e66fef7e3533f2dbbf5875e7d"
     },
     {
       "name": "aws",
       "source": "local",
-      "tag": "v0.4.0",
-      "commit": "6c5710cc509f1dfb4496f5d75f76db8f552d12ca",
-      "hash": "af93dd78604b4e59e0db654664311fb371938831d8e028ac2be481f95108fbaa"
+      "tag": "v0.5.0",
+      "commit": "6d97e01faef91dacf042bb51bd1b455c47994b90",
+      "hash": "dd1c5316dc44cd8a64841f6c19e93a15b71dde53f91135fb24dc212599134e6f"
     },
     {
       "name": "kakunou",
@@ -25,16 +25,16 @@
     {
       "name": "saba",
       "source": "local",
-      "tag": "v0.1.0",
-      "commit": "a686d07fb45783d170701a23cc692057022e8627",
-      "hash": "cbca8a3fb0b6f79f8148278ac61e5d4ac570b42618a0f86ba0e6fb66370f0fe4"
+      "tag": "v0.2.0",
+      "commit": "5c073c533f83bb1252e20af36d55e7758f2c4e45",
+      "hash": "025192ec1487f9df0988332c8a47314354429967b5181595f8b6026db994beb0"
     },
     {
       "name": "surf",
       "source": "https://github.com/dvrd/surf.git",
-      "tag": "v0.5.0",
-      "commit": "e40eee471b083cbdca31cb6186576b973e329ae3",
-      "hash": "be94be831ab897081dbcc4cfbbb3150cbaa603fa98db42f486532470f92eb516"
+      "tag": "v0.6.1",
+      "commit": "b23b27a66e92614e7d588fbd095ca28bdb164250",
+      "hash": "f18ce5d08bd9012baaa3539a29cf86b1a5ac32da52ab9d0cacb6a2408c7ec539"
     }
   ]
 }
