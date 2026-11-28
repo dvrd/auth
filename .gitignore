@@ -8,5 +8,5 @@
 .env
 .secrets/
 .DS_Store
-.build/
-__pycache__/
+build/
+.task/

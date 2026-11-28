@@ -1,30 +1,47 @@
 package main
+
 import rt "base:runtime"
 import "core:fmt"
 import "core:mem"
-import "core:os"
 import "core:strings"
 import "core:time"
-import "shared:surf"
 import "shared:async/budget"
+import "shared:surf"
 import auth "shared:auth/core"
 import host "shared:auth/surf"
+
+MODES :: []string{"success", "redirect", "limit", "managed", "managed-denied"}
+
+// Drives the surf adapter against the in-process HTTPS peer, one case per mode,
+// and prints one line per case that passes. Any failed check aborts the program.
 main :: proc() {
-	assert(len(os.args) == 4)
-	url, ca, mode := os.args[1], os.args[2], os.args[3]
+	peer: Peer
+	port := peer_start(&peer)
 	roots := new(surf.Trust_Roots)
-	defer free(roots)
-	defer surf.trust_roots_destroy(roots)
-	assert(surf.trust_roots_load_file(roots, ca) == .None)
-	adapter := host.Adapter {
-		config = {timeout = 2 * time.Second, max_redirects = 5, tls = {roots = roots}},
+	assert(surf.trust_roots_parse(roots, #load("../credentials/root.pem")) == .None)
+
+	for mode in MODES {
+		url := fmt.tprintf("https://127.0.0.1:%d/%s", port, mode)
+		adapter := host.Adapter {
+			config = {timeout = 2 * time.Second, max_redirects = 5, tls = {roots = roots}},
+		}
+		before := peer_requests(&peer)
+		if strings.has_prefix(mode, "managed") {
+			managed_case(&adapter, url, mode)
+		} else {
+			owned_case(&adapter, url, mode)
+		}
+		if mode == "managed-denied" {
+			assert(peer_requests(&peer) == before, "a refused call reached the peer")
+		}
 	}
 
-	if strings.has_prefix(mode, "managed") {
-		managed_case(&adapter, url, mode)
-		return
-	}
+	surf.trust_roots_destroy(roots)
+	free(roots)
+	peer_stop(&peer)
+}
 
+owned_case :: proc(adapter: ^host.Adapter, url, mode: string) {
 	if mode == "limit" {
 		adapter.config.max_body_size = 8
 	}
@@ -33,7 +50,7 @@ main :: proc() {
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
 	allocator := mem.tracking_allocator(&tracker)
-	client := host.client(&adapter)
+	client := host.client(adapter)
 	status, body, ok := client.exchange(client.data, {method = "GET", url = url}, allocator)
 
 	if mode == "limit" {
