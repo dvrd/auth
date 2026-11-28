@@ -2,105 +2,86 @@ version: '3'
 
 silent: true
 
-# ODIN selects the compiler. WEBTOOLS_SHARED selects the shared collection that
-# provides the dependencies (default ~/dev/oss/Odin/shared). SANITIZE picks the
-# sanitizer the wire programs are built with: address (default), thread or none.
-# A sanitizer runtime must come from the LLVM release the compiler was built
-# with: llvm@<release> from Homebrew goes first on PATH, or SANITIZER_CLANG_DIR
-# names another clang directory. Arguments after -- go to the task's runner.
-vars:
-  ODIN:
-    sh: printf '%s' "${ODIN:-odin}"
-  SHARED:
-    sh: printf '%s' "${WEBTOOLS_SHARED:-$HOME/dev/oss/Odin/shared}"
-  SANITIZE: '{{.SANITIZE | default "address"}}'
-  REPORTS: '{{.ROOT_DIR}}/.build/reports'
-  # The dependencies are vetted in their own repositories.
-  VET: -vet -vet-packages:auth,auth_core,auth_http,auth_sqlite,auth_surf,auth_saba,auth_offload -warnings-as-errors
-  PACKAGES: src src/core src/http src/sqlite src/surf src/saba src/offload
-  CLANG_DIR:
-    sh: |
-      if [ -n "${SANITIZER_CLANG_DIR:-}" ]; then
-        printf '%s' "$SANITIZER_CLANG_DIR"
-        exit
-      fi
-      llvm=$("${ODIN:-odin}" report 2>/dev/null | sed -n 's/.*LLVM \([0-9][0-9]*\).*/\1/p' | sed -n 1p)
-      if [ -n "$llvm" ] && command -v brew >/dev/null 2>&1; then
-        dir=$(brew --prefix)/opt/llvm@$llvm/bin
-        [ ! -x "$dir/clang" ] || printf '%s' "$dir"
-      fi
-  # Task never overrides a variable the environment already sets, so commands
-  # that may link a sanitizer runtime set PATH themselves.
-  WITH_CLANG: '{{if .CLANG_DIR}}PATH="{{.CLANG_DIR}}:$PATH" {{end}}'
+# Every task is a command of cmd/tasks, an Odin program built to build/tasks and
+# run from the repository root. ODIN selects the compiler. WEBTOOLS_SHARED selects
+# the shared collection the dependencies come from (default
+# ~/dev/oss/Odin/shared). SANITIZE picks the sanitizer the wire programs are
+# built with: address (default), thread or none; a sanitized build links with a
+# clang of the compiler's LLVM release, or ODIN_CLANG_PATH. Arguments after --
+# go to the command.
 
 tasks:
   check:
-    desc: Type-check every package, run the Odin suites and the wire programs
+    desc: Type-check every package, run the Odin suites, the core closure and the wire programs
     aliases: [default]
+    deps: [tasks]
     cmds:
-      - task: build
-      - task: test
-      - task: test:closure
-      - task: test:wire
+      - build/tasks check
 
   build:
     desc: Type-check every package of the library with vet and warnings as errors
+    deps: [tasks]
     cmds:
-      - for: { var: PACKAGES, split: ' ' }
-        cmd: '"{{.ODIN}}" check {{.ITEM}} -no-entry-point {{.VET}} -collection:shared="{{.SHARED}}"'
+      - build/tasks build {{.CLI_ARGS}}
 
   test:
     desc: Stage the checkout and run its Odin suites [--package NAME] [--internal-only] [-- Odin flags]
     summary: |
       Runs every directory under tests/ that holds a *_test.odin file against a
-      staged copy of the checkout, with the dependencies taken from WEBTOOLS_SHARED.
+      staged copy of the checkout. tests/<package>/internal is compiled inside
+      src/<package>, or <package> for a program such as cmd/tasks.
 
         task test
         task test -- --package sqlite
+        task test -- --package cmd/tasks
         task test -- --internal-only
         task test -- -- -define:ODIN_TEST_THREADS=1
+    deps: [tasks]
     cmds:
-      - '{{.WITH_CLANG}}bash tests/run.sh --odin "{{.ODIN}}" --shared "{{.SHARED}}" {{.CLI_ARGS}}'
+      - build/tasks test {{.CLI_ARGS}}
 
   test:closure:
     desc: Check that auth/core builds alone from its own files
-    deps: [reports]
+    deps: [tasks]
     cmds:
-      - bash tests/core_closure.sh --odin "{{.ODIN}}" --report "{{.REPORTS}}/core_closure.json"
+      - build/tasks closure {{.CLI_ARGS}}
 
   test:wire:
     desc: Run every program that drives auth over real sockets
+    deps: [tasks]
     cmds:
-      - task: test:tls
-      - task: test:saba
-      - task: test:proxy
-      - task: test:offload
+      - build/tasks wire
 
   test:tls:
-    desc: Drive the surf adapter against a Python/OpenSSL TLS 1.3 peer
-    deps: [reports]
+    desc: Drive the surf adapter against an in-process HTTPS peer
+    deps: [tasks]
     cmds:
-      - '{{.WITH_CLANG}}python3 tests/surf/owned_tls.py --odin "{{.ODIN}}" --shared "{{.SHARED}}" --sanitize {{.SANITIZE}} --report "{{.REPORTS}}/owned_tls.json"'
+      - build/tasks wire:tls
 
   test:saba:
     desc: Drive the Saba adapter, auth and SQLite over local HTTP
-    deps: [reports]
+    deps: [tasks]
     cmds:
-      - '{{.WITH_CLANG}}python3 tests/saba/wire.py --odin "{{.ODIN}}" --shared "{{.SHARED}}" --sanitize {{.SANITIZE}} --report "{{.REPORTS}}/saba_wire.json"'
+      - build/tasks wire:saba {{.CLI_ARGS}}
 
   test:proxy:
     desc: Check proxy identity and auth admission over Saba sockets
+    deps: [tasks]
     cmds:
-      - '{{.WITH_CLANG}}python3 tests/saba/proxy_identity.py --odin "{{.ODIN}}" --shared "{{.SHARED}}" --sanitize {{.SANITIZE}}'
+      - build/tasks wire:proxy
 
   test:offload:
-    desc: Drive the offload adapter's lanes over local HTTP, after its source-bound checks
-    deps: [reports]
+    desc: Drive the offload adapter's lanes over local HTTP
+    deps: [tasks]
     cmds:
-      - python3 -m unittest tests/offload/wire_test.py
-      - '{{.WITH_CLANG}}python3 tests/offload/wire.py --odin "{{.ODIN}}" --shared "{{.SHARED}}" --sanitize {{.SANITIZE}} --report "{{.REPORTS}}/offload_wire.json"'
+      - build/tasks wire:offload {{.CLI_ARGS}}
 
-  reports:
-    internal: true
+  tasks:
+    desc: Build the task runner
+    sources:
+      - cmd/tasks/*.odin
+    generates:
+      - build/tasks
     cmds:
-      - mkdir -p "{{.REPORTS}}"
+      - mkdir -p build
+      - '"${ODIN:-odin}" build cmd/tasks -vet -warnings-as-errors -out:build/tasks'
