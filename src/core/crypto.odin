@@ -76,7 +76,7 @@ base64_url_decode :: proc(value: string, allocator: mem.Allocator) -> (decoded: 
 		padded = fmt.aprintf("%s=", value, allocator = allocator)
 	}
 
-	bytes, err := base64.decode(padded, base64.DEC_URL_TABLE, nil, allocator)
+	bytes, err := base64.decode(padded, base64.DEC_URL_TABLE, allocator = allocator)
 	if err != nil {
 		return
 	}

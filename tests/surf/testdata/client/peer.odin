@@ -11,15 +11,16 @@ CHAIN :: #load("../credentials/chain.pem")
 KEY :: #load("../credentials/key.pem")
 
 Peer :: struct {
-	runtime:  async.Runtime,
-	task:     async.Task,
-	server:   async.Server,
-	store:    ^async.Credential_Store,
-	begun:    bool,
-	ready:    sync.Sema,
-	done:     sync.Sema,
-	error:    async.Error,
-	requests: int,
+	runtime:      async.Runtime,
+	task:         async.Task,
+	server:       async.Server,
+	// The one certificate served; the server config borrows this slice.
+	certificates: [1]^async.Certificate,
+	begun:        bool,
+	ready:        sync.Sema,
+	done:         sync.Sema,
+	error:        async.Error,
+	requests:     int,
 }
 
 peer_handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: rawptr) -> async.Resume_Result {
@@ -27,7 +28,7 @@ peer_handle :: proc(r: ^async.Server_Request, w: ^async.Server_Response, user: r
 	sync.atomic_add(&peer.requests, 1)
 	switch async.request_path(r) {
 	case "/redirect":
-		headers := []async.Http_Header{{name = "location", value = "https://127.0.0.1:1/unreachable"}}
+		headers := []async.HTTP_Header{{name = "location", value = "https://127.0.0.1:1/unreachable"}}
 		_ = async.response_text(w, 302, "redirect", headers)
 	case "/limit":
 		_ = async.response_text(w, 200, "large-response")
@@ -43,12 +44,12 @@ peer_resume :: proc(data: rawptr) -> async.Resume_Result {
 		peer.begun = true
 		config := async.Server_Config {
 			endpoint  = {net.IP4_Loopback, 0},
-			tls       = async.Accept_TLS_Config{store = peer.store},
+			tls       = async.Accept_TLS_Config{certificates = peer.certificates[:]},
 			protocols = {.HTTP1},
 		}
 		peer.error = async.server_begin(&peer.server, &peer.task, config, peer_handle, peer)
 		sync.post(&peer.ready)
-		if peer.error.kind != .None {
+		if peer.error != nil {
 			return .Done
 		}
 	}
@@ -56,10 +57,10 @@ peer_resume :: proc(data: rawptr) -> async.Resume_Result {
 }
 
 peer_start :: proc(peer: ^Peer) -> int {
-	store, store_error := async.credential_store_from_pem(CHAIN, KEY)
-	assert(store_error.kind == .None, "the test certificate does not load")
-	peer.store = store
-	assert(async.init(&peer.runtime, {workers = 1, task_capacity = 64, io_capacity = 128}).kind == .None)
+	certificate, loaded := async.certificate_from_pem(CHAIN, KEY)
+	assert(loaded == nil, "the test certificate does not load")
+	peer.certificates[0] = certificate
+	assert(async.init(&peer.runtime, {workers = 1, task_capacity = 64, io_capacity = 128}) == nil)
 	async.start(&peer.runtime)
 	peer.task = {
 		data = peer,
@@ -75,7 +76,7 @@ peer_start :: proc(peer: ^Peer) -> int {
 	}
 	async.spawn(&peer.runtime, &peer.task)
 	sync.wait(&peer.ready)
-	assert(peer.error.kind == .None, "the HTTPS peer does not start")
+	assert(peer.error == nil, "the HTTPS peer does not start")
 	return async.server_port(&peer.server)
 }
 
@@ -89,5 +90,5 @@ peer_stop :: proc(peer: ^Peer) {
 	async.shutdown(&peer.runtime)
 	async.join(&peer.runtime)
 	async.destroy(&peer.runtime)
-	assert(async.credential_store_destroy(peer.store).kind == .None)
+	assert(async.certificate_destroy(peer.certificates[0]) == nil)
 }
