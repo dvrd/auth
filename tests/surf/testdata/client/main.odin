@@ -89,7 +89,7 @@ managed_case :: proc(adapter: ^host.Adapter, url, mode: string) {
 	scope, error := budget.create_root({bytes = 8 * mem.Megabyte, streams = streams}, backing)
 	assert(error == .None)
 	binding, bound := budget.create(scope, {backing = backing, metadata_allocator = backing})
-	assert(bound.kind == .None)
+	assert(bound == nil)
 	arena: mem.Dynamic_Arena
 	allocator := budget.allocator(binding)
 	mem.dynamic_arena_init(

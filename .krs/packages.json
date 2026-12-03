@@ -4,37 +4,44 @@
     {
       "name": "async",
       "source": "https://github.com/dvrd/async.git",
-      "tag": "v0.7.0",
-      "commit": "175151e23451d1cbf1063bb8e532805a63cdac39",
-      "hash": "e042c0522663b7e68fa9b9ddd26605c75b08991e66fef7e3533f2dbbf5875e7d"
+      "tag": "v0.12.0",
+      "commit": "59ac0cd6362dd7fe242c316e76bd699df8fe0453",
+      "hash": "e6ffbff57e6c9090833973db0b2fa7ccc792fc276b77b9cc26fba166c18cdd80"
     },
     {
       "name": "aws",
-      "source": "local",
-      "tag": "v0.5.0",
-      "commit": "6d97e01faef91dacf042bb51bd1b455c47994b90",
-      "hash": "dd1c5316dc44cd8a64841f6c19e93a15b71dde53f91135fb24dc212599134e6f"
+      "source": "https://github.com/dvrd/aws.git",
+      "tag": "v0.7.1",
+      "commit": "fc3bff500d4baeb88d3e38f162c3f7a4b16cd455",
+      "hash": "ab9bfa1ccaa02d783c6a0a11891d33fed02b0fd0055016ea2058a81364ff3051"
     },
     {
       "name": "kakunou",
-      "source": "local",
+      "source": "https://github.com/dvrd/kakunou.git",
       "tag": "v0.2.8",
       "commit": "dc698e2b4dbd39fd861c445e674bc44105c46982",
       "hash": "62a7a1fc3c01845f705dd6fc443b6e0b04f6ad058472b800d5ad63bb3a6652b0"
     },
     {
+      "name": "kessel",
+      "source": "https://github.com/dvrd/kessel.git",
+      "tag": "v0.22.0",
+      "commit": "eb1e8aa3f38dc285931394bf62900ca293920ee4",
+      "hash": "0a152bc771877ca4c400ce4f957bf8c87c3f602987f050d936c21f25c5183a62"
+    },
+    {
       "name": "saba",
-      "source": "local",
-      "tag": "v0.2.0",
-      "commit": "5c073c533f83bb1252e20af36d55e7758f2c4e45",
-      "hash": "025192ec1487f9df0988332c8a47314354429967b5181595f8b6026db994beb0"
+      "source": "https://github.com/dvrd/saba.git",
+      "tag": "v0.4.0",
+      "commit": "9d6b1df896c359e740204c9217b282fe97ef238b",
+      "hash": "f92a54a5da800b0e4f1263180b43f4199273cc0e51e6821970b086509d37ef1b"
     },
     {
       "name": "surf",
       "source": "https://github.com/dvrd/surf.git",
-      "tag": "v0.6.1",
-      "commit": "b23b27a66e92614e7d588fbd095ca28bdb164250",
-      "hash": "f18ce5d08bd9012baaa3539a29cf86b1a5ac32da52ab9d0cacb6a2408c7ec539"
+      "tag": "v0.6.4",
+      "commit": "ace9ec879b72823a1dcd852f5581d4763f93f0f5",
+      "hash": "a952bd3b1de3cb0619d679ca1e81d8d04f328b30d6739a1883590490f7c95203"
     }
   ]
 }

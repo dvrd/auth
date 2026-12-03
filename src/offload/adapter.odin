@@ -7,8 +7,8 @@ import rt "base:runtime"
 import "core:mem"
 import "core:strings"
 import "core:time"
+import async "shared:async"
 import "shared:async/budget"
-import pool "shared:async/offload"
 import server "shared:saba/core"
 import adapter "shared:saba/offload"
 
@@ -19,7 +19,7 @@ import adapter "shared:saba/offload"
 // mail and HTTP calls. Cancellation is not transaction rollback or replay.
 Adapter :: struct {
 	service:                      ^core.Service,
-	password, database, provider: ^pool.Pool,
+	password, database, provider: ^async.Offload_Pool,
 	identity:                     identity.Identity_Resolver,
 	timeout:                      time.Duration,
 }
@@ -69,7 +69,7 @@ handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request
 		return allocation_failure(request)
 	}
 
-	work := pool.Work{job, run, drop}
+	work := async.Offload_Work{job, run, drop}
 	response, ok := adapter.response(lane, &work, build, config.timeout)
 
 	if !ok {
@@ -80,7 +80,7 @@ handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request
 	return response
 }
 
-select_lane :: proc(config: ^Adapter, route: mapping.Route_ID) -> ^pool.Pool {
+select_lane :: proc(config: ^Adapter, route: mapping.Route_ID) -> ^async.Offload_Pool {
 	#partial switch route {
 	case .handle_authorize, .handle_callback, .handle_token, .handle_link, .handle_email_request:
 		return config.provider
@@ -103,7 +103,7 @@ new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
 
 	if budget.same_scope(scope, scope) {
 		owner, error := budget.create(scope)
-		if error.kind != .None {
+		if error != nil {
 			return nil
 		}
 		binding = owner
@@ -189,9 +189,9 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	return true
 }
 
-run :: proc(data: rawptr, ctx: pool.Work_Context) -> bool {
+run :: proc(data: rawptr, ctx: async.Offload_Work_Context) -> bool {
 	job := cast(^Job)data
-	if pool.cancelled(ctx) || server.request_cancelled(job.cancellation) {
+	if async.offload_cancelled(ctx) || server.request_cancelled(job.cancellation) {
 		return false
 	}
 	call := core.Call {

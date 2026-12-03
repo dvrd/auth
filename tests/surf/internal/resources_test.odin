@@ -16,7 +16,7 @@ caller_scope_requires_all_arena_backing_to_share_managed_scope :: proc(t: ^testi
 	assert(child == .None)
 	one, e1 := budget.create(first, {metadata_allocator = backing})
 	two, e2 := budget.create(second, {metadata_allocator = backing})
-	assert(e1.kind == .None && e2.kind == .None)
+	assert(e1 == nil && e2 == nil)
 	scope, recognized := covered_scope(budget.allocator(one))
 	testing.expect(t, recognized && budget.same_scope(scope, first))
 	arena: mem.Dynamic_Arena
@@ -58,7 +58,7 @@ configured_scope_cannot_be_bypassed_by_an_unrelated_caller_allocator :: proc(t: 
 	configured, e2 := budget.create_root({bytes = 65536, streams = 1})
 	assert(e1 == .None && e2 == .None)
 	binding, error := budget.create(caller)
-	assert(error.kind == .None)
+	assert(error == nil)
 	adapter := Adapter {
 		config = {scope = configured},
 	}

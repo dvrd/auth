@@ -7,8 +7,8 @@ import "core:os"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import async "shared:async"
 import "shared:async/budget"
-import pool "shared:async/offload"
 import auth "shared:auth/core"
 import adapter "shared:auth/offload"
 import host "shared:auth/saba"
@@ -29,7 +29,7 @@ State :: struct {
 	provider_release:             sync.Sema,
 	provider_calls:               int,
 	adapter:                      adapter.Adapter,
-	password, database, provider: pool.Pool,
+	password, database, provider: async.Offload_Pool,
 	control:                      server.Server_Control,
 	result:                       bool,
 }
@@ -45,7 +45,7 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	if request.path == "/late-stats" {
-		s := pool.stats(&state.password)
+		s := async.offload_stats(&state.password)
 		entered := sync.atomic_load(&state.late_entered)
 		finished := sync.atomic_load(&state.late_finished)
 		body := fmt.aprintf("%d %d %d %d", entered, finished, s.running, s.retained, allocator = request.allocator)
@@ -60,7 +60,7 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	if request.path == "/provider-stats" {
-		s := pool.stats(&state.provider)
+		s := async.offload_stats(&state.provider)
 		calls := sync.atomic_load(&state.provider_calls)
 		body := fmt.aprintf("%d %d %d %d", s.running, s.queued, s.retained, calls, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}
@@ -71,7 +71,7 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	if request.path == "/stats" {
-		s := pool.stats(&state.password)
+		s := async.offload_stats(&state.password)
 		body := fmt.aprintf("%d %d %d", s.running, s.queued, s.retained, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}
 	}
@@ -133,9 +133,9 @@ main :: proc() {
 	configure(&state, &service, &config)
 	// Every worker is joined before main returns: nothing reads this frame afterwards.
 	defer fixture = nil
-	assert(pool.init(&state.password, {workers = 2, capacity = 4}) == .None)
-	assert(pool.init(&state.database, {workers = 1, capacity = 8}) == .None)
-	assert(pool.init(&state.provider, {workers = 1, capacity = 2}) == .None)
+	assert(async.offload_init(&state.password, {workers = 2, capacity = 4}) == .None)
+	assert(async.offload_init(&state.database, {workers = 1, capacity = 8}) == .None)
+	assert(async.offload_init(&state.provider, {workers = 1, capacity = 2}) == .None)
 	state.adapter = {
 		service  = &service,
 		password = &state.password,
@@ -174,12 +174,12 @@ main :: proc() {
 	os.flush(os.stdout)
 	os.read(os.stdin, command[:])
 	sync.post(&state.late_release)
-	lanes := []^pool.Pool{&state.password, &state.database, &state.provider}
+	lanes := []^async.Offload_Pool{&state.password, &state.database, &state.provider}
 
 	for lane in lanes {
-		pool.shutdown(lane)
-		assert(pool.join(lane) == .None)
-		assert(pool.destroy(lane) == .None)
+		async.offload_shutdown(lane)
+		assert(async.offload_join(lane) == .None)
+		assert(async.offload_destroy(lane) == .None)
 	}
 
 	view, observed = budget.snapshot(state.resources)
@@ -314,7 +314,7 @@ mail_route :: proc(state: ^State, request: ^server.Request) -> (server.Response,
 	}
 
 	if request.path == "/mail-stats" {
-		s := pool.stats(&state.provider)
+		s := async.offload_stats(&state.provider)
 		calls := sync.atomic_load(&state.mail_calls)
 		body := fmt.aprintf("%d %d %d %d", s.running, s.queued, s.retained, calls, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}, true

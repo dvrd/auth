@@ -287,7 +287,7 @@ no_content :: proc(r: ^Request, cfg: ^Config, clear_session: bool) -> Response {
 	return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
 }
 
-input_failure :: proc(r: ^Request, status: async.Http_Status) -> Response {
+input_failure :: proc(r: ^Request, status: async.HTTP_Status) -> Response {
 	if status == .Bad_Request {
 		return api_error(r, status, "invalid_request")
 	}
@@ -302,14 +302,14 @@ invalid_oauth_request :: proc(r: ^Request) -> Response {
 Request :: struct {
 	allocator:           mem.Allocator,
 	method, path, query: string,
-	headers:             []async.Http_Header,
+	headers:             []async.HTTP_Header,
 	body:                []u8,
 	has_content_length:  bool,
 	route:               Route,
 }
 Response :: struct {
-	status:  async.Http_Status,
-	headers: []async.Http_Header,
+	status:  async.HTTP_Status,
+	headers: []async.HTTP_Header,
 	body:    []u8,
 }
 Route_ID :: enum {
@@ -428,7 +428,7 @@ header_value :: proc(r: ^Request, name: string) -> string {
 
 	return ""
 }
-read_json :: proc(r: ^Request, input: ^$T) -> async.Http_Status {
+read_json :: proc(r: ^Request, input: ^$T) -> async.HTTP_Status {
 	if !strings.equal_fold(media_type(r), "application/json") {
 		return .Unsupported_Media_Type
 	}
@@ -474,7 +474,7 @@ handle :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 		}
 	}
 
-	fields, error := make([]async.Http_Header, len(response.headers) + 2, r.allocator)
+	fields, error := make([]async.HTTP_Header, len(response.headers) + 2, r.allocator)
 
 	if error != nil {
 		return {status = .Internal_Server_Error}
@@ -488,7 +488,7 @@ handle :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	return response
 }
 failure_response :: proc(r: ^Request, e: core.Failure) -> Response {
-	status: async.Http_Status
+	status: async.HTTP_Status
 	#partial switch e.kind {
 	case .None:
 		return {status = .No_Content}
@@ -511,7 +511,7 @@ failure_response :: proc(r: ^Request, e: core.Failure) -> Response {
 	response := api_error(r, status, e.code)
 
 	if e.kind == .Rate_Limited {
-		fields, err := make([]async.Http_Header, len(response.headers) + 1, r.allocator)
+		fields, err := make([]async.HTTP_Header, len(response.headers) + 1, r.allocator)
 
 		if err != nil {
 			return {status = .Internal_Server_Error}
@@ -842,7 +842,7 @@ parse_id :: proc(value: string) -> (id: i64, ok: bool) {
 	return id, ok && id > 0
 }
 
-json_response :: proc(request: ^Request, status: async.Http_Status, payload: $T, cookies: ..string) -> Response {
+json_response :: proc(request: ^Request, status: async.HTTP_Status, payload: $T, cookies: ..string) -> Response {
 	body, err := json.marshal(payload, allocator = request.allocator)
 
 	if err != nil {
@@ -853,11 +853,11 @@ json_response :: proc(request: ^Request, status: async.Http_Status, payload: $T,
 	return respond(request, status, "application/json", string(body), "", cookies)
 }
 
-api_error :: proc(request: ^Request, status: async.Http_Status, code: string) -> Response {
+api_error :: proc(request: ^Request, status: async.HTTP_Status, code: string) -> Response {
 	return json_response(request, status, API_Error{error = code})
 }
 
-oauth_error :: proc(request: ^Request, status: async.Http_Status, code, description: string) -> Response {
+oauth_error :: proc(request: ^Request, status: async.HTTP_Status, code, description: string) -> Response {
 	return json_response(request, status, OAuth_Error{error = code, error_description = description})
 }
 
@@ -887,11 +887,11 @@ redirect_result :: proc(request: ^Request, uri, query: string, cookies: ..string
 
 respond :: proc(
 	request: ^Request,
-	status: async.Http_Status,
+	status: async.HTTP_Status,
 	content_type, body, location: string,
 	cookies: []string,
 ) -> Response {
-	headers: [6]async.Http_Header
+	headers: [6]async.HTTP_Header
 	headers[0] = {"Cache-Control", "no-store"}
 	headers[1] = {"Pragma", "no-cache"}
 	count := 2
@@ -914,7 +914,7 @@ respond :: proc(
 	if body != "" {
 		payload = transmute([]u8)body
 	}
-	owned, error := make([]async.Http_Header, count, request.allocator)
+	owned, error := make([]async.HTTP_Header, count, request.allocator)
 	if error != nil {
 		return {status = .Internal_Server_Error}
 	}
