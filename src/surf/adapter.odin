@@ -44,7 +44,7 @@ exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocato
 	config := (cast(^Adapter)data).config
 
 	if scope, covered := covered_scope(allocator); covered {
-		if async.budget_same_scope(config.scope, config.scope) && !async.budget_covers(scope, config.scope) {
+		if async.budget_managed(config.scope) && !async.budget_covers(scope, config.scope) {
 			return 0, nil, false
 		}
 
