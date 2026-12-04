@@ -7,8 +7,7 @@ import rt "base:runtime"
 import "core:mem"
 import "core:strings"
 import "core:time"
-import async "shared:async"
-import "shared:async/budget"
+import "shared:async"
 import server "shared:saba/core"
 import adapter "shared:saba/offload"
 
@@ -26,7 +25,7 @@ Adapter :: struct {
 Job :: struct {
 	arena:        mem.Dynamic_Arena,
 	allocator:    mem.Allocator,
-	binding:      budget.Binding,
+	binding:      async.Budget_Binding,
 	service:      ^core.Service,
 	request:      mapping.Request,
 	peer:         string,
@@ -69,7 +68,7 @@ handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request
 		return allocation_failure(request)
 	}
 
-	work := async.Offload_Work{job, run, drop}
+	work := async.Offload_Work{data = job, run = run, drop = drop}
 	response, ok := adapter.response(lane, &work, build, config.timeout)
 
 	if !ok {
@@ -97,23 +96,23 @@ select_lane :: proc(config: ^Adapter, route: mapping.Route_ID) -> ^async.Offload
 	return config.database
 }
 
-new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
+new_job :: proc(service: ^core.Service, scope: async.Budget_Scope) -> ^Job {
 	allocator := rt.heap_allocator()
-	binding: budget.Binding
+	binding: async.Budget_Binding
 
-	if budget.same_scope(scope, scope) {
-		owner, error := budget.create(scope)
+	if async.budget_managed(scope) {
+		owner, error := async.budget_binding_create(scope)
 		if error != nil {
 			return nil
 		}
 		binding = owner
-		allocator = budget.allocator(owner)
+		allocator = async.budget_allocator(owner)
 	}
 
 	job, error := new(Job, allocator)
 
 	if error != nil || job == nil {
-		budget.binding_release(&binding)
+		async.budget_binding_release(&binding)
 		return nil
 	}
 
@@ -130,7 +129,7 @@ new_job :: proc(service: ^core.Service, scope: budget.Scope) -> ^Job {
 }
 
 allocation_failure :: proc(request: ^server.Request) -> server.Response {
-	if budget.same_scope(request.resources, request.resources) {
+	if async.budget_managed(request.resources) {
 		return {status = .Service_Unavailable, close_connection = true}
 	}
 
@@ -232,5 +231,5 @@ drop :: proc(data: rawptr) {
 	server.release_request_context(&job.cancellation)
 	mem.dynamic_arena_destroy(&job.arena)
 	free(job, allocator)
-	budget.binding_release(&binding)
+	async.budget_binding_release(&binding)
 }
