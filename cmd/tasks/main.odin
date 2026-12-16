@@ -3,7 +3,7 @@
 //
 // ODIN selects the compiler (default "odin"). WEBTOOLS_SHARED selects the shared
 // collection the dependencies come from (default ~/dev/oss/Odin/shared). SANITIZE
-// selects the sanitizer the wire programs are built with: address (the default),
+// selects the sanitizer the test programs are built with: address (the default),
 // thread or none. AUTH_TASK_TIMEOUT_SCALE multiplies every deadline.
 package main
 
@@ -19,7 +19,7 @@ Command :: struct {
 }
 
 COMMANDS := [?]Command {
-	{"check", check_command, "check", "Type-check every package, run the Odin suites, the core closure and the wire programs."},
+	{"check", check_command, "check", "Type-check every package, run the Odin suites and the core closure."},
 	{"build", build_command, "build [Odin flags]", "Type-check every package with vet and warnings as errors."},
 	{
 		"test",
@@ -28,11 +28,6 @@ COMMANDS := [?]Command {
 		"Stage the checkout and run its Odin suites.",
 	},
 	{"closure", closure_command, "closure [--report FILE]", "Check that auth/core builds alone from its own files."},
-	{"wire", wire_command, "wire", "Run every program that drives auth over real sockets."},
-	{"wire:tls", wire_tls_command, "wire:tls", "Drive the surf adapter against an in-process HTTPS peer."},
-	{"wire:saba", wire_saba_command, "wire:saba [--report FILE]", "Drive the Saba adapter, auth and SQLite over local HTTP."},
-	{"wire:proxy", wire_proxy_command, "wire:proxy", "Check proxy identity and auth admission over Saba sockets."},
-	{"wire:offload", wire_offload_command, "wire:offload [--report FILE]", "Drive the offload adapter's lanes over local HTTP."},
 }
 
 main :: proc() {
@@ -65,7 +60,7 @@ main :: proc() {
 }
 
 // Everything, in the order a failure is cheapest to find.
-CHECK_STEPS :: []string{"build", "test", "closure", "wire"}
+CHECK_STEPS :: []string{"build", "test", "closure"}
 
 check_command :: proc(arguments: []string) -> int {
 	if len(arguments) > 0 {

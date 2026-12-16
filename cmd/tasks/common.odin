@@ -18,10 +18,10 @@ TIMEOUT_SCALE_ENV :: "AUTH_TASK_TIMEOUT_SCALE"
 
 // Vet only this repository's packages: the dependencies are vetted in their own
 // repositories.
-VET_PACKAGES :: "-vet-packages:auth,auth_core,auth_http,auth_sqlite,auth_surf,auth_saba,auth_offload,main"
+VET_PACKAGES :: "-vet-packages:auth_core,auth_http,auth_conformance,main"
 
 // Every package of the library, type-checked by the build command.
-PACKAGES :: []string{"src", "src/core", "src/http", "src/sqlite", "src/surf", "src/saba", "src/offload"}
+PACKAGES :: []string{"src/core", "src/http", "src/conformance"}
 
 timeout_scale_parse :: proc(text: string, base: time.Duration) -> (scale: int, ok: bool) {
 	if text == "" {
@@ -83,7 +83,7 @@ shared_source :: proc() -> string {
 	return fmt.aprintf("%s/dev/oss/Odin/shared", home)
 }
 
-// The sanitizer the programs that drive auth over sockets are built with: SANITIZE,
+// The sanitizer the test programs are built with: SANITIZE,
 // one of address (the default), thread or none.
 sanitizer :: proc() -> (name: string, ok: bool) {
 	value, _ := os.lookup_env("SANITIZE", context.allocator)

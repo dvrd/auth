@@ -57,12 +57,3 @@ the_timeout_scale_is_a_positive_integer :: proc(t: ^testing.T) {
 		testing.expectf(t, !ok, "%q was accepted", text)
 	}
 }
-
-@(test)
-stats_bodies_compare_as_integers :: proc(t: ^testing.T) {
-	values := integers("1 1 2 1")
-	defer delete(values)
-	testing.expect(t, integers_equal(values, 1, 1, 2, 1))
-	testing.expect(t, !integers_equal(values, 1, 1, 2))
-	testing.expect(t, !integers_equal(values, 1, 1, 2, 0))
-}
