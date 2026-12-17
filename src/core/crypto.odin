@@ -240,8 +240,8 @@ apple_key :: proc(service: ^Service, call: Call, id: string, now: i64) -> (key: 
 		return
 	}
 	cache.attempted_at = now
-	status, response, called := provider_http(service, call, "GET", APPLE_KEYS_URL, "", "application/json", "", nil)
-	if !called || status != 200 {
+	status, response, called := provider_request(service, call, .GET, APPLE_KEYS_URL, "", "application/json", "", nil)
+	if !called || status != .OK {
 		return
 	}
 	object, parsed := json_object(response, allocator)
@@ -324,7 +324,7 @@ apple_identity :: proc(
 	config := service.config
 	allocator := call.allocator
 
-	if expected_nonce == "" || service.http.exchange == nil {
+	if expected_nonce == "" {
 		return
 	}
 	token, found := json_string_field(data, "id_token", allocator)

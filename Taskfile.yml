@@ -41,7 +41,7 @@ tasks:
       - build/tasks test {{.CLI_ARGS}}
 
   test:closure:
-    desc: Check that auth/core builds alone from its own files
+    desc: Check that auth/core depends only on async and surf
     deps: [tasks]
     cmds:
       - build/tasks closure {{.CLI_ARGS}}

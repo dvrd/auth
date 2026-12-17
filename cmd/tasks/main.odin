@@ -27,7 +27,7 @@ COMMANDS := [?]Command {
 		"test [--shared DIR] [--package NAME] [--internal-only] [-- Odin flags]",
 		"Stage the checkout and run its Odin suites.",
 	},
-	{"closure", closure_command, "closure [--report FILE]", "Check that auth/core builds alone from its own files."},
+	{"closure", closure_command, "closure [--report FILE]", "Check that auth/core depends only on async and surf."},
 }
 
 main :: proc() {

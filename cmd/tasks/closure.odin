@@ -3,6 +3,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 CLOSURE_REPORT :: "build/reports/core_closure.json"
@@ -16,9 +17,12 @@ main :: proc() { assert(!auth.service_valid(nil)) }
 // clock it uses is passed in.
 CLOSURE_CONTEXT :: []string{"context.user_ptr", "context.allocator", "context.temp_allocator", "context.logger"}
 
-// Checks that auth/core builds from its own files alone: it imports only core:
-// and base: packages, reads no implicit context, and a program built from a copy
-// of it links neither libcurl nor SQLite. This is a build, import and link check,
+// What auth/core may import besides core: and base: packages.
+CLOSURE_LIBRARIES :: []string{"shared:async", "shared:surf"}
+
+// Checks what auth/core depends on: it imports only core: and base: packages,
+// async and surf, reads no implicit context, and a program built from a copy of
+// it links neither libcurl nor SQLite. This is a build, import and link check,
 // not a test of behaviour.
 closure_command :: proc(arguments: []string) -> int {
 	report := CLOSURE_REPORT
@@ -67,7 +71,7 @@ closure_command :: proc(arguments: []string) -> int {
 	if !write_text(fmt.aprintf("%s/main.odin", work), CLOSURE_CONSUMER) {
 		return fail("cannot write the consumer")
 	}
-	if code := run({compiler(), "build", work, "-warnings-as-errors", fmt.aprintf("-out:%s", consumer)}, timeout = task_timeout(BUILD_TIMEOUT)); code != 0 {
+	if code := run({compiler(), "build", work, "-warnings-as-errors", fmt.aprintf("-collection:shared=%s", shared_source()), fmt.aprintf("-out:%s", consumer)}, timeout = task_timeout(BUILD_TIMEOUT)); code != 0 {
 		return code
 	}
 	if code := run({consumer}, timeout = task_timeout(BUILD_TIMEOUT)); code != 0 {
@@ -109,7 +113,7 @@ closure_command :: proc(arguments: []string) -> int {
 	if error != nil || !write_text(report, fmt.aprintf("%s\n", string(data))) {
 		return fail("cannot write %s", report)
 	}
-	fmt.println("Physical core-only closure passed")
+	fmt.println("auth/core depends only on core:, base:, async and surf")
 	return 0
 }
 
@@ -128,7 +132,7 @@ closure_problem :: proc(text: string) -> string {
 				return fmt.aprintf("unexpected dependency: %s", trimmed)
 			}
 			path := trimmed[open + 1:close]
-			if !strings.has_prefix(path, "core:") && !strings.has_prefix(path, "base:") {
+			if !strings.has_prefix(path, "core:") && !strings.has_prefix(path, "base:") && !slice.contains(CLOSURE_LIBRARIES, path) {
 				return fmt.aprintf("unexpected dependency: %s", trimmed)
 			}
 		}
