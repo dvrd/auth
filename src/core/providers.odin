@@ -405,8 +405,10 @@ provider_request :: proc(
 		return .None, nil, false
 	}
 
-	headers: [3]async.HTTP_Header
-	count := 0
+	headers: [4]async.HTTP_Header
+	// GitHub's API refuses a request without one.
+	headers[0] = {"User-Agent", "auth"}
+	count := 1
 
 	for field in ([]async.HTTP_Header {
 			{"Content-Type", content_type},

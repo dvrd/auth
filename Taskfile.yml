@@ -32,7 +32,7 @@ tasks:
       src/<package>, or <package> for a program such as cmd/tasks.
 
         task test
-        task test -- --package http
+        task test -- --package core
         task test -- --package cmd/tasks
         task test -- --internal-only
         task test -- -- -define:ODIN_TEST_THREADS=1

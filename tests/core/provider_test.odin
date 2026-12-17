@@ -71,7 +71,7 @@ Echo :: struct {
 	calls: int,
 	reply: []u8,
 	seen:  struct {
-		path, query, content_type, accept, authorization, body: string,
+		path, query, content_type, accept, authorization, user_agent, body: string,
 	},
 }
 
@@ -87,6 +87,8 @@ echo_answer :: proc(data: rawptr, request: ^async.HTTP_Received_Request) -> asyn
 			echo.seen.content_type = strings.clone(header.value, runtime.heap_allocator())
 		} else if strings.equal_fold(header.name, "Accept") {
 			echo.seen.accept = strings.clone(header.value, runtime.heap_allocator())
+		} else if strings.equal_fold(header.name, "User-Agent") {
+			echo.seen.user_agent = strings.clone(header.value, runtime.heap_allocator())
 		} else if strings.equal_fold(header.name, "Authorization") {
 			echo.seen.authorization = strings.clone(header.value, runtime.heap_allocator())
 		}
@@ -99,7 +101,7 @@ echo_answer :: proc(data: rawptr, request: ^async.HTTP_Received_Request) -> asyn
 }
 
 echo_clear :: proc(echo: ^Echo) {
-	for text in ([]string{echo.seen.path, echo.seen.query, echo.seen.content_type, echo.seen.accept, echo.seen.authorization, echo.seen.body}) {
+	for text in ([]string{echo.seen.path, echo.seen.query, echo.seen.content_type, echo.seen.accept, echo.seen.authorization, echo.seen.user_agent, echo.seen.body}) {
 		delete(text, runtime.heap_allocator())
 	}
 	echo.seen = {}
@@ -137,6 +139,7 @@ provider_request_sends_its_fields_and_bounds_the_answer :: proc(t: ^testing.T) {
 	testing.expect_value(t, echo.seen.content_type, "text/plain")
 	testing.expect_value(t, echo.seen.accept, "application/json")
 	testing.expect_value(t, echo.seen.authorization, "Bearer secret")
+	testing.expect(t, echo.seen.user_agent != "", "GitHub refuses a request without a User-Agent")
 	testing.expect_value(t, echo.seen.body, "code=1")
 	echo_clear(&echo)
 
