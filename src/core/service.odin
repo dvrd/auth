@@ -1,17 +1,10 @@
 package auth_core
 
 import "core:fmt"
-import "core:mem"
+import "core:strings"
 import "core:time"
+import "shared:surf"
 
-HTTP_Request :: struct {
-	method, url, content_type, accept, authorization: string,
-	body:                                             []byte,
-}
-HTTP_Client :: struct {
-	data:     rawptr,
-	exchange: proc(_: rawptr, _: HTTP_Request, _: mem.Allocator) -> (int, []byte, bool),
-}
 Mail :: struct {
 	data: rawptr,
 	send: Mail_Client,
@@ -19,17 +12,24 @@ Mail :: struct {
 // Host-owned dependencies remain stable until all synchronous calls return.
 // Core never reads context.user_ptr, environment or connection fields. Config
 // contains limiter/cache mutexes: never copy it after use; keep Service stable
-// for one-request admission markers. Mail/HTTP borrow inputs during calls only,
-// outside store transactions. Callback thread-safety belongs to the host.
+// for one-request admission markers. Mail borrows its inputs during calls only.
+// Mail and provider requests run outside store transactions. Callback
+// thread-safety belongs to the host.
 // A Service is validated once by service_init after the host finished wiring
 // it. Every use case fails closed (Missing_Dependency) until then, and the
-// config, store operations and HTTP/clock callbacks must not change afterwards:
+// config, store operations, surf_config and clock callback must not change afterwards:
 // re-run service_init after any change.
 Service :: struct {
 	config: ^Config,
 	store:  Store,
 	mail:   Mail,
-	http:   HTTP_Client,
+	// How requests to the sign-in providers are sent: timeouts, trust roots,
+	// address policy. A zero value is usable. These requests block the calling
+	// thread, refuse redirects and take at most MAX_PROVIDER_BODY_BYTES back.
+	surf_config: surf.Config,
+	// For tests: an https origin that gets every provider request, path kept,
+	// instead of the provider itself. Leave it empty in production.
+	provider_test_origin: string,
 	clock:  Clock,
 	_valid: bool,
 }
@@ -84,13 +84,7 @@ service_check :: proc(s: ^Service) -> bool {
 		return false
 	}
 
-	for p in Provider {
-		if s.config.providers[p].client_id != "" && s.http.exchange == nil {
-			return false
-		}
-	}
-
-	return true
+	return s.provider_test_origin == "" || strings.has_prefix(s.provider_test_origin, "https://")
 }
 call_valid :: proc(c: Call) -> bool {
 	return(

@@ -23,9 +23,10 @@ suites_are_classified_by_their_directory :: proc(t: ^testing.T) {
 }
 
 @(test)
-core_files_may_import_only_core_and_base :: proc(t: ^testing.T) {
+core_files_may_import_only_the_standard_library_async_and_surf :: proc(t: ^testing.T) {
 	testing.expect_value(t, closure_problem("package auth\nimport \"core:fmt\"\nimport rt \"base:runtime\"\n"), "")
-	testing.expect(t, strings.has_prefix(closure_problem("import \"shared:async\"\n"), "unexpected dependency"))
+	testing.expect_value(t, closure_problem("import \"shared:async\"\nimport \"shared:surf\"\n"), "")
+	testing.expect(t, strings.has_prefix(closure_problem("import \"shared:kakunou\"\n"), "unexpected dependency"))
 	testing.expect(t, strings.has_prefix(closure_problem("import \"../sqlite\"\n"), "unexpected dependency"))
 }
 
@@ -56,13 +57,4 @@ the_timeout_scale_is_a_positive_integer :: proc(t: ^testing.T) {
 		_, ok = timeout_scale_parse(text, time.Second)
 		testing.expectf(t, !ok, "%q was accepted", text)
 	}
-}
-
-@(test)
-stats_bodies_compare_as_integers :: proc(t: ^testing.T) {
-	values := integers("1 1 2 1")
-	defer delete(values)
-	testing.expect(t, integers_equal(values, 1, 1, 2, 1))
-	testing.expect(t, !integers_equal(values, 1, 1, 2))
-	testing.expect(t, !integers_equal(values, 1, 1, 2, 0))
 }

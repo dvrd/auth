@@ -5,6 +5,8 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
+import "shared:async"
+import "shared:surf"
 
 Upstream_Identity :: struct {
 	subject:  string,
@@ -56,9 +58,6 @@ exchange :: proc(
 	config := service.config
 	allocator := call.allocator
 
-	if service.http.exchange == nil {
-		return
-	}
 	client := config.providers[provider]
 	if client.client_id == "" {
 		return
@@ -73,17 +72,17 @@ exchange :: proc(
 	if provider == .GitHub || provider == .Twitter {
 		accept = "application/json"
 	}
-	status, response, called := provider_http(
+	status, response, called := provider_request(
 		service,
 		call,
-		"POST",
+		.POST,
 		PROVIDERS[provider].token_url,
 		"application/x-www-form-urlencoded",
 		accept,
 		authorization,
 		transmute([]byte)body,
 	)
-	if !called || status != 200 {
+	if !called || status != .OK {
 		return
 	}
 
@@ -150,17 +149,17 @@ bearer_identity :: proc(
 	if !found {
 		return
 	}
-	status, response, called := provider_http(
+	status, response, called := provider_request(
 		service,
 		call,
-		"GET",
+		.GET,
 		url,
 		"",
 		"application/json",
 		fmt.aprintf("Bearer %s", access, allocator = allocator),
 		nil,
 	)
-	if !called || status != 200 {
+	if !called || status != .OK {
 		return
 	}
 	return read(response, allocator)
@@ -214,17 +213,17 @@ github_identity :: proc(
 		return
 	}
 	authorization := fmt.aprintf("Bearer %s", access, allocator = allocator)
-	status, response, called := provider_http(
+	status, response, called := provider_request(
 		service,
 		call,
-		"GET",
+		.GET,
 		"https://api.github.com/user",
 		"",
 		"application/json",
 		authorization,
 		nil,
 	)
-	if !called || status != 200 {
+	if !called || status != .OK {
 		return
 	}
 	object, parsed := json_object(response, allocator)
@@ -238,17 +237,17 @@ github_identity :: proc(
 	identity.subject = fmt.aprintf("%d", id, allocator = allocator)
 	ok = true
 
-	email_status, emails, email_called := provider_http(
+	email_status, emails, email_called := provider_request(
 		service,
 		call,
-		"GET",
+		.GET,
 		"https://api.github.com/user/emails",
 		"",
 		"application/json",
 		authorization,
 		nil,
 	)
-	if !email_called || email_status != 200 {
+	if !email_called || email_status != .OK {
 		return
 	}
 	identity.email, identity.verified = github_primary_email(emails, allocator)
@@ -384,46 +383,128 @@ escape_query :: proc(value: string, allocator: mem.Allocator) -> string {
 }
 
 MAX_PROVIDER_BODY_BYTES :: 64 * 1024
-provider_http :: proc(
+// Sends one request to a sign-in provider and returns its whole answer, copied
+// into the Call's allocator. False when no usable answer arrived.
+provider_request :: proc(
 	s: ^Service,
 	c: Call,
-	method, url, content_type, accept, authorization: string,
+	method: async.HTTP_Method,
+	url, content_type, accept, authorization: string,
 	body: []byte,
 ) -> (
-	int,
+	async.HTTP_Status,
 	[]byte,
 	bool,
 ) {
 	if s == nil ||
-	   s.http.exchange == nil ||
 	   c.allocator.procedure == nil ||
-	   (method != "GET" && method != "POST") ||
+	   (method != .GET && method != .POST) ||
 	   !strings.has_prefix(url, "https://") ||
 	   !header_safe(url) ||
 	   len(body) > MAX_PROVIDER_BODY_BYTES {
-		return 0, nil, false
+		return .None, nil, false
 	}
-	for field in ([]string{content_type, accept, authorization}) {
-		if field != "" && !header_safe(field) {
-			return 0, nil, false
+
+	headers: [4]async.HTTP_Header
+	// GitHub's API refuses a request without one.
+	headers[0] = {"User-Agent", "auth"}
+	count := 1
+
+	for field in ([]async.HTTP_Header {
+			{"Content-Type", content_type},
+			{"Accept", accept},
+			{"Authorization", authorization},
+		}) {
+		if field.value == "" {
+			continue
 		}
+		if !header_safe(field.value) {
+			return .None, nil, false
+		}
+		headers[count] = field
+		count += 1
 	}
-	status, response, ok := s.http.exchange(
-		s.http.data,
-		{
-			method = method,
-			url = url,
-			content_type = content_type,
-			accept = accept,
-			authorization = authorization,
-			body = body,
-		},
+
+	config := s.surf_config
+
+	// What the request holds is charged to the Call's budget, when it has one.
+	if scope, covered := allocator_scope(c.allocator); covered {
+		if async.budget_managed(config.scope) && !async.budget_covers(scope, config.scope) {
+			return .None, nil, false
+		}
+
+		config.scope, config.allocator_scope = scope, scope
+	}
+
+	config.max_body_size = min(MAX_PROVIDER_BODY_BYTES, config.max_body_size) if config.max_body_size > 0 else MAX_PROVIDER_BODY_BYTES
+	config.max_redirects = 0
+	config.allow_http = false
+	target := url
+
+	if s.provider_test_origin != "" {
+		rest := url[len("https://"):]
+		target = fmt.aprintf(
+			"%s%s",
+			s.provider_test_origin,
+			rest[strings.index_byte(rest, '/'):],
+			allocator = c.allocator,
+		)
+	}
+
+	response, error := surf.execute(
+		{method = method, url = target, headers = headers[:count], body = body},
+		config,
 		c.allocator,
 	)
-	if !ok || len(response) > MAX_PROVIDER_BODY_BYTES {
-		return 0, nil, false
+	defer surf.response_destroy(&response)
+
+	if error.cause != nil {
+		return .None, nil, false
 	}
-	return status, response, true
+
+	copied, allocation := make([]byte, len(response.body), c.allocator)
+
+	if allocation != nil {
+		return .None, nil, false
+	}
+
+	copy(copied, response.body)
+
+	return response.status, copied, true
+}
+
+// The budget scope that everything allocated from allocator is charged to. An
+// arena has one only when all of its backing allocators charge the same scope.
+// The arena and its Binding must live until the Call returns.
+allocator_scope :: proc(allocator: mem.Allocator) -> (async.Budget_Scope, bool) {
+	if scope, managed := async.budget_allocator_scope(allocator); managed {
+		return scope, true
+	}
+
+	if allocator.procedure != mem.dynamic_arena_allocator_proc || allocator.data == nil {
+		return {}, false
+	}
+
+	arena := cast(^mem.Dynamic_Arena)allocator.data
+	scope, managed := async.budget_allocator_scope(arena.block_allocator)
+
+	if !managed {
+		return {}, false
+	}
+
+	for source in ([]mem.Allocator {
+			arena.used_blocks.allocator,
+			arena.unused_blocks.allocator,
+			arena.out_band_allocations.allocator,
+		}) {
+		other, tracked := async.budget_allocator_scope(source)
+
+		if !tracked || !async.budget_same_scope(scope, other) {
+			return {}, false
+		}
+	}
+
+	return scope, true
 }
 
 Authorize_Input :: struct {

@@ -34,7 +34,7 @@ Email_Input :: struct {
 	token:    string `json:"token"`,
 	password: string `json:"password"`,
 }
-dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
+dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Routed_Request) -> async.HTTP_Response {
 	cfg := s.config
 	token := presented_token(r)
 	#partial switch r.route.id {
@@ -279,7 +279,7 @@ dispatch :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 	}
 }
 // 204, expiring the session cookie when the request ended that session.
-no_content :: proc(r: ^Request, cfg: ^Config, clear_session: bool) -> Response {
+no_content :: proc(r: ^Routed_Request, cfg: ^Config, clear_session: bool) -> async.HTTP_Response {
 	if !clear_session {
 		return respond(r, .No_Content, "", "", "", nil)
 	}
@@ -287,7 +287,7 @@ no_content :: proc(r: ^Request, cfg: ^Config, clear_session: bool) -> Response {
 	return respond(r, .No_Content, "", "", "", {session_cookie(r, cfg, "", true)})
 }
 
-input_failure :: proc(r: ^Request, status: async.HTTP_Status) -> Response {
+input_failure :: proc(r: ^Routed_Request, status: async.HTTP_Status) -> async.HTTP_Response {
 	if status == .Bad_Request {
 		return api_error(r, status, "invalid_request")
 	}
@@ -295,22 +295,15 @@ input_failure :: proc(r: ^Request, status: async.HTTP_Status) -> Response {
 	return {status = status}
 }
 
-invalid_oauth_request :: proc(r: ^Request) -> Response {
+invalid_oauth_request :: proc(r: ^Routed_Request) -> async.HTTP_Response {
 	return oauth_error(r, .Bad_Request, "invalid_request", "invalid_request")
 }
 
-Request :: struct {
-	allocator:           mem.Allocator,
-	method, path, query: string,
-	headers:             []async.HTTP_Header,
-	body:                []u8,
-	has_content_length:  bool,
-	route:               Route,
-}
-Response :: struct {
-	status:  async.HTTP_Status,
-	headers: []async.HTTP_Header,
-	body:    []u8,
+// A received request with the route it matched and the allocator of its Call.
+Routed_Request :: struct {
+	using http: ^async.HTTP_Received_Request,
+	allocator:  mem.Allocator,
+	route:      Route,
 }
 Route_ID :: enum {
 	None,
@@ -341,38 +334,39 @@ Route :: struct {
 	pattern, name, value: string,
 }
 ROUTES :: [?]struct {
-	method, pattern: string,
-	id:              Route_ID,
+	method:  async.HTTP_Method,
+	pattern: string,
+	id:      Route_ID,
 } {
-	{"GET", "/api/v1/oauth/authorize", .handle_authorize},
-	{"GET", "/api/v1/oauth/providers/:provider/callback", .handle_callback},
-	{"POST", "/api/v1/oauth/providers/:provider/callback", .handle_callback},
-	{"POST", "/api/v1/oauth/token", .handle_token},
-	{"POST", "/api/v1/accounts/:id/identities", .handle_link},
-	{"POST", "/api/v1/accounts", .handle_create_account},
-	{"POST", "/api/v1/sessions", .handle_create_session},
-	{"GET", "/api/v1/sessions/:id", .handle_get_session},
-	{"DELETE", "/api/v1/sessions/:id", .handle_delete_session},
-	{"GET", "/api/v1/sessions", .handle_list_sessions},
-	{"DELETE", "/api/v1/account/sessions/:id", .handle_revoke_session},
-	{"GET", "/api/v1/session", .handle_current_session},
-	{"DELETE", "/api/v1/session", .handle_end_session},
-	{"DELETE", "/api/v1/sessions", .handle_end_all_sessions},
-	{"GET", "/api/v1/account", .handle_account},
-	{"PATCH", "/api/v1/account/password", .handle_password_change},
-	{"POST", "/api/v1/account/email", .handle_email_change},
-	{"DELETE", "/api/v1/account", .handle_account_delete},
-	{"DELETE", "/api/v1/account/identities/:provider", .handle_identity_unlink},
-	{"POST", "/api/v1/email/verification", .handle_email_request},
-	{"POST", "/api/v1/email/verify", .handle_email_redeem},
-	{"POST", "/api/v1/magic-links", .handle_email_request},
-	{"POST", "/api/v1/magic-links/redeem", .handle_email_redeem},
-	{"POST", "/api/v1/password/resets", .handle_email_request},
-	{"POST", "/api/v1/password/resets/redeem", .handle_email_redeem},
-	{"POST", "/api/v1/email/confirm", .handle_email_redeem},
-	{"GET", "/api/v1/auth/config", .handle_public_config},
+	{.GET, "/api/v1/oauth/authorize", .handle_authorize},
+	{.GET, "/api/v1/oauth/providers/:provider/callback", .handle_callback},
+	{.POST, "/api/v1/oauth/providers/:provider/callback", .handle_callback},
+	{.POST, "/api/v1/oauth/token", .handle_token},
+	{.POST, "/api/v1/accounts/:id/identities", .handle_link},
+	{.POST, "/api/v1/accounts", .handle_create_account},
+	{.POST, "/api/v1/sessions", .handle_create_session},
+	{.GET, "/api/v1/sessions/:id", .handle_get_session},
+	{.DELETE, "/api/v1/sessions/:id", .handle_delete_session},
+	{.GET, "/api/v1/sessions", .handle_list_sessions},
+	{.DELETE, "/api/v1/account/sessions/:id", .handle_revoke_session},
+	{.GET, "/api/v1/session", .handle_current_session},
+	{.DELETE, "/api/v1/session", .handle_end_session},
+	{.DELETE, "/api/v1/sessions", .handle_end_all_sessions},
+	{.GET, "/api/v1/account", .handle_account},
+	{.PATCH, "/api/v1/account/password", .handle_password_change},
+	{.POST, "/api/v1/account/email", .handle_email_change},
+	{.DELETE, "/api/v1/account", .handle_account_delete},
+	{.DELETE, "/api/v1/account/identities/:provider", .handle_identity_unlink},
+	{.POST, "/api/v1/email/verification", .handle_email_request},
+	{.POST, "/api/v1/email/verify", .handle_email_redeem},
+	{.POST, "/api/v1/magic-links", .handle_email_request},
+	{.POST, "/api/v1/magic-links/redeem", .handle_email_redeem},
+	{.POST, "/api/v1/password/resets", .handle_email_request},
+	{.POST, "/api/v1/password/resets/redeem", .handle_email_redeem},
+	{.POST, "/api/v1/email/confirm", .handle_email_redeem},
+	{.GET, "/api/v1/auth/config", .handle_public_config},
 }
-match :: proc(method, path: string) -> (Route, bool) {
+match :: proc(method: async.HTTP_Method, path: string) -> (Route, bool) {
 	for r in ROUTES {
 		if method != r.method {
 			continue
@@ -419,7 +413,7 @@ match :: proc(method, path: string) -> (Route, bool) {
 
 	return {}, false
 }
-header_value :: proc(r: ^Request, name: string) -> string {
+header_value :: proc(r: ^Routed_Request, name: string) -> string {
 	for h in r.headers {
 		if strings.equal_fold(h.name, name) {
 			return h.value
@@ -428,12 +422,20 @@ header_value :: proc(r: ^Request, name: string) -> string {
 
 	return ""
 }
-read_json :: proc(r: ^Request, input: ^$T) -> async.HTTP_Status {
+// HTTP/1.1 announces a body in a field; HTTP/2 and HTTP/3 may just send one.
+body_sent :: proc(r: ^Routed_Request) -> bool {
+	return(
+		len(r.body) > 0 ||
+		header_value(r, "Content-Length") != "" ||
+		header_value(r, "Transfer-Encoding") != "" \
+	)
+}
+read_json :: proc(r: ^Routed_Request, input: ^$T) -> async.HTTP_Status {
 	if !strings.equal_fold(media_type(r), "application/json") {
 		return .Unsupported_Media_Type
 	}
 
-	if !r.has_content_length {
+	if !body_sent(r) {
 		return .Length_Required
 	}
 
@@ -443,24 +445,34 @@ read_json :: proc(r: ^Request, input: ^$T) -> async.HTTP_Status {
 
 	return .None
 }
-handle :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
-	if r == nil {
-		return {status = .Internal_Server_Error}
+// Answers one request of auth's API. The route it matched is returned for the
+// host's metrics; an unmatched request is a 404 with an empty route.
+handle :: proc(
+	s: ^core.Service,
+	c: core.Call,
+	request: ^async.HTTP_Received_Request,
+) -> (
+	response: async.HTTP_Response,
+	route: Route,
+) {
+	if request == nil {
+		return {status = .Internal_Server_Error}, {}
 	}
 
-	route, matched := match(r.method, r.path)
+	matched: bool
+	route, matched = match(request.method, request.path)
 
 	if !matched {
-		return {status = .Not_Found}
+		return {status = .Not_Found}, {}
 	}
 
-	r.route = route
+	routed := Routed_Request{request, c.allocator, route}
 
-	if r.allocator.procedure != c.allocator.procedure || r.allocator.data != c.allocator.data {
-		return {status = .Internal_Server_Error}
-	}
+	return answer(s, c, &routed), route
+}
 
-	admitted, e := core.admit_request(s, c, r.method != "GET" || strings.has_prefix(r.path, "/api/v1/oauth/"))
+answer :: proc(s: ^core.Service, c: core.Call, r: ^Routed_Request) -> async.HTTP_Response {
+	admitted, e := core.admit_request(s, c, r.method != .GET || strings.has_prefix(r.path, "/api/v1/oauth/"))
 
 	if e.kind != .None {
 		return failure_response(r, e)
@@ -487,7 +499,7 @@ handle :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 
 	return response
 }
-failure_response :: proc(r: ^Request, e: core.Failure) -> Response {
+failure_response :: proc(r: ^Routed_Request, e: core.Failure) -> async.HTTP_Response {
 	status: async.HTTP_Status
 	#partial switch e.kind {
 	case .None:
@@ -525,7 +537,7 @@ failure_response :: proc(r: ^Request, e: core.Failure) -> Response {
 	return response
 }
 
-authorize :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
+authorize :: proc(s: ^core.Service, c: core.Call, r: ^Routed_Request) -> async.HTTP_Response {
 	params, count, ok := parse_params(r.query, r.allocator)
 
 	if !ok {
@@ -550,7 +562,7 @@ authorize :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 
 	if e.kind != .None {
 		if e.kind == .Not_Found {
-			return Response{status = .Not_Found}
+			return async.HTTP_Response{status = .Not_Found}
 		}
 
 		if e.kind != .Invalid_Input {
@@ -566,11 +578,11 @@ authorize :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 
 	return respond(r, .Found, "", "", result.location, {oauth_cookie(r, result.cookie, "/api/v1/oauth")})
 }
-callback :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
+callback :: proc(s: ^core.Service, c: core.Call, r: ^Routed_Request) -> async.HTTP_Response {
 	text := r.query
 
-	if r.method == "POST" {
-		if !r.has_content_length || !form_content(r) {
+	if r.method == .POST {
+		if !body_sent(r) || !form_content(r) {
 			return invalid_oauth_request(r)
 		}
 
@@ -595,7 +607,7 @@ callback :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 
 	if e.kind != .None {
 		if e.kind == .Not_Found {
-			return Response{status = .Not_Found}
+			return async.HTTP_Response{status = .Not_Found}
 		}
 
 		if e.kind == .Store_Failed || e.kind == .Missing_Dependency {
@@ -629,8 +641,8 @@ callback :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
 
 	return redirect_result(r, login.redirect_uri, query)
 }
-authorization_token :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Response {
-	if !r.has_content_length || !form_content(r) {
+authorization_token :: proc(s: ^core.Service, c: core.Call, r: ^Routed_Request) -> async.HTTP_Response {
+	if !body_sent(r) || !form_content(r) {
 		return invalid_oauth_request(r)
 	}
 
@@ -676,11 +688,11 @@ authorization_token :: proc(s: ^core.Service, c: core.Call, r: ^Request) -> Resp
 Param :: struct {
 	key, value: string,
 }
-form_content :: proc(request: ^Request) -> bool {
+form_content :: proc(request: ^Routed_Request) -> bool {
 	return strings.equal_fold(media_type(request), "application/x-www-form-urlencoded")
 }
 
-media_type :: proc(request: ^Request) -> string {
+media_type :: proc(request: ^Routed_Request) -> string {
 	value := header_value(request, "Content-Type")
 	if cut := strings.index_byte(value, ';'); cut >= 0 {
 		value = value[:cut]
@@ -689,7 +701,7 @@ media_type :: proc(request: ^Request) -> string {
 	return strings.trim_space(value)
 }
 
-presented_token :: proc(request: ^Request) -> string {
+presented_token :: proc(request: ^Routed_Request) -> string {
 	authorization := header_value(request, "Authorization")
 
 	if authorization != "" {
@@ -842,7 +854,7 @@ parse_id :: proc(value: string) -> (id: i64, ok: bool) {
 	return id, ok && id > 0
 }
 
-json_response :: proc(request: ^Request, status: async.HTTP_Status, payload: $T, cookies: ..string) -> Response {
+json_response :: proc(request: ^Routed_Request, status: async.HTTP_Status, payload: $T, cookies: ..string) -> async.HTTP_Response {
 	body, err := json.marshal(payload, allocator = request.allocator)
 
 	if err != nil {
@@ -853,15 +865,15 @@ json_response :: proc(request: ^Request, status: async.HTTP_Status, payload: $T,
 	return respond(request, status, "application/json", string(body), "", cookies)
 }
 
-api_error :: proc(request: ^Request, status: async.HTTP_Status, code: string) -> Response {
+api_error :: proc(request: ^Routed_Request, status: async.HTTP_Status, code: string) -> async.HTTP_Response {
 	return json_response(request, status, API_Error{error = code})
 }
 
-oauth_error :: proc(request: ^Request, status: async.HTTP_Status, code, description: string) -> Response {
+oauth_error :: proc(request: ^Routed_Request, status: async.HTTP_Status, code, description: string) -> async.HTTP_Response {
 	return json_response(request, status, OAuth_Error{error = code, error_description = description})
 }
 
-redirect_error :: proc(request: ^Request, uri, code, description, state: string) -> Response {
+redirect_error :: proc(request: ^Routed_Request, uri, code, description, state: string) -> async.HTTP_Response {
 	query := fmt.aprintf("error=%s", core.escape_query(code, request.allocator), allocator = request.allocator)
 	if description != "" {
 		query = fmt.aprintf("%s&error_description=%s", query, core.escape_query(description, request.allocator), allocator = request.allocator)
@@ -873,7 +885,7 @@ redirect_error :: proc(request: ^Request, uri, code, description, state: string)
 	return redirect_result(request, uri, query)
 }
 
-redirect_result :: proc(request: ^Request, uri, query: string, cookies: ..string) -> Response {
+redirect_result :: proc(request: ^Routed_Request, uri, query: string, cookies: ..string) -> async.HTTP_Response {
 	separator := "&" if strings.contains(uri, "?") else "?"
 	location := fmt.aprintf("%s%s%s", uri, separator, query, allocator = request.allocator)
 
@@ -886,11 +898,11 @@ redirect_result :: proc(request: ^Request, uri, query: string, cookies: ..string
 }
 
 respond :: proc(
-	request: ^Request,
+	request: ^Routed_Request,
 	status: async.HTTP_Status,
 	content_type, body, location: string,
 	cookies: []string,
-) -> Response {
+) -> async.HTTP_Response {
 	headers: [6]async.HTTP_Header
 	headers[0] = {"Cache-Control", "no-store"}
 	headers[1] = {"Pragma", "no-cache"}
@@ -934,7 +946,7 @@ session_view :: proc(session: Session_Record) -> Session_View {
 	}
 }
 
-session_cookie :: proc(request: ^Request, config: ^Config, token: string, clear: bool) -> string {
+session_cookie :: proc(request: ^Routed_Request, config: ^Config, token: string, clear: bool) -> string {
 	secure := ""
 	if !config.development {
 		secure = "; Secure"
@@ -951,7 +963,7 @@ session_cookie :: proc(request: ^Request, config: ^Config, token: string, clear:
 }
 
 // SameSite=None lets Apple post the callback from appleid.apple.com. Secure is required with it.
-oauth_cookie :: proc(request: ^Request, token, path: string) -> string {
+oauth_cookie :: proc(request: ^Routed_Request, token, path: string) -> string {
 	return fmt.aprintf(
 		"oauth_state=%s; HttpOnly; Secure; SameSite=None; Path=%s; Max-Age=%d",
 		token,

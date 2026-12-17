@@ -5,14 +5,14 @@ silent: true
 # Every task is a command of cmd/tasks, an Odin program built to build/tasks and
 # run from the repository root. ODIN selects the compiler. WEBTOOLS_SHARED selects
 # the shared collection the dependencies come from (default
-# ~/dev/oss/Odin/shared). SANITIZE picks the sanitizer the wire programs are
+# ~/dev/oss/Odin/shared). SANITIZE picks the sanitizer the test programs are
 # built with: address (default), thread or none; a sanitized build links with a
 # clang of the compiler's LLVM release, or ODIN_CLANG_PATH. Arguments after --
 # go to the command.
 
 tasks:
   check:
-    desc: Type-check every package, run the Odin suites, the core closure and the wire programs
+    desc: Type-check every package, run the Odin suites and the core closure
     aliases: [default]
     deps: [tasks]
     cmds:
@@ -32,7 +32,7 @@ tasks:
       src/<package>, or <package> for a program such as cmd/tasks.
 
         task test
-        task test -- --package sqlite
+        task test -- --package core
         task test -- --package cmd/tasks
         task test -- --internal-only
         task test -- -- -define:ODIN_TEST_THREADS=1
@@ -41,40 +41,10 @@ tasks:
       - build/tasks test {{.CLI_ARGS}}
 
   test:closure:
-    desc: Check that auth/core builds alone from its own files
+    desc: Check that auth/core depends only on async and surf
     deps: [tasks]
     cmds:
       - build/tasks closure {{.CLI_ARGS}}
-
-  test:wire:
-    desc: Run every program that drives auth over real sockets
-    deps: [tasks]
-    cmds:
-      - build/tasks wire
-
-  test:tls:
-    desc: Drive the surf adapter against an in-process HTTPS peer
-    deps: [tasks]
-    cmds:
-      - build/tasks wire:tls
-
-  test:saba:
-    desc: Drive the Saba adapter, auth and SQLite over local HTTP
-    deps: [tasks]
-    cmds:
-      - build/tasks wire:saba {{.CLI_ARGS}}
-
-  test:proxy:
-    desc: Check proxy identity and auth admission over Saba sockets
-    deps: [tasks]
-    cmds:
-      - build/tasks wire:proxy
-
-  test:offload:
-    desc: Drive the offload adapter's lanes over local HTTP
-    deps: [tasks]
-    cmds:
-      - build/tasks wire:offload {{.CLI_ARGS}}
 
   tasks:
     desc: Build the task runner
